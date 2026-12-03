@@ -1,0 +1,1514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>clipture. — Launch Film</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62.5..125,400..900&family=Geist:wght@300..800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1440px;
+    height: 1440px;
+    overflow: hidden;
+    background: #F6F4EE;
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  #stage {
+    position: relative;
+    width: 1440px;
+    height: 1440px;
+    overflow: hidden;
+    background: #F6F4EE;
+  }
+  #camera {
+    position: absolute;
+    inset: 0;
+    width: 1440px;
+    height: 1440px;
+    transform-origin: 720px 720px;
+    will-change: transform;
+  }
+  .layer {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+  .layer * {
+    visibility: inherit;
+  }
+  .mask-line {
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* Wordmark */
+  #wordmark-wrap {
+    position: absolute;
+    left: 720px;
+    top: 720px;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: baseline;
+    font-family: 'Archivo', sans-serif;
+    font-weight: 800;
+    font-size: 144px;
+    line-height: 1;
+    color: #0B0B0C;
+    letter-spacing: -0.03em;
+    white-space: nowrap;
+  }
+  .wm-char {
+    display: inline-block;
+    transform-origin: center baseline;
+    font-variation-settings: "wdth" 125, "wght" 800;
+    will-change: transform;
+  }
+  /* Black pill / morphing shape */
+  #hero-pill {
+    position: absolute;
+    left: 720px;
+    top: 720px;
+    transform: translate(-50%, -50%);
+    background: #0B0B0C;
+    color: #F6F4EE;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    will-change: width, height, border-radius, transform;
+  }
+  #pill-label {
+    font-family: 'Geist', sans-serif;
+    font-weight: 500;
+    font-size: 36px;
+    letter-spacing: -0.02em;
+    color: #F6F4EE;
+    white-space: nowrap;
+  }
+  /* Iris overlay */
+  #iris-svg {
+    position: absolute;
+    inset: 0;
+    width: 1440px;
+    height: 1440px;
+    pointer-events: none;
+  }
+  /* Photo Grid & Bento */
+  #grid-layer {
+    position: absolute;
+    inset: 0;
+    background: #F6F4EE;
+  }
+  .grid-tile {
+    position: absolute;
+    overflow: hidden;
+    background: #E5E1D6;
+    transform-origin: center center;
+    will-change: transform, left, top, width, height, border-radius;
+  }
+  .grid-tile img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  /* Hero Photo Scene (Beat 11-21) */
+  #photo-scene {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: #0B0B0C;
+  }
+  .scene-bg-img {
+    position: absolute;
+    inset: 0;
+    width: 1440px;
+    height: 1440px;
+    object-fit: cover;
+    display: block;
+  }
+  /* Glass elements */
+  .glass-clone-wrap {
+    position: absolute;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .glass-rim {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    box-shadow:
+      inset 0 2px 2px rgba(255, 255, 255, 0.72),
+      inset 0 -1.5px 2px rgba(255, 255, 255, 0.25),
+      inset 1.5px 0 2px rgba(255, 255, 255, 0.35),
+      0 20px 50px rgba(0, 0, 0, 0.24);
+    background: linear-gradient(145deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.03) 45%, rgba(255,255,255,0.12) 100%);
+  }
+  /* Lock Screen & Phone */
+  #phone-shell {
+    position: absolute;
+    left: 720px;
+    top: 720px;
+    transform: translate(-50%, -50%);
+    background: #0B0B0C;
+    overflow: hidden;
+    will-change: width, height, border-radius, transform;
+  }
+  #phone-screen {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: #0B0B0C;
+  }
+  #dynamic-island {
+    position: absolute;
+    left: 50%;
+    top: 26px;
+    width: 164px;
+    height: 46px;
+    border-radius: 23px;
+    background: #0B0B0C;
+    transform: translateX(-50%);
+  }
+  /* Mac Safari Window */
+  #mac-window {
+    position: absolute;
+    background: #F6F4EE;
+    border: 1.5px solid rgba(11,11,12,0.14);
+    box-shadow: 0 40px 100px rgba(11,11,12,0.22);
+    overflow: hidden;
+    transform-origin: top center;
+  }
+  /* Cursor */
+  #cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 44px;
+    height: 44px;
+    pointer-events: none;
+    z-index: 9999;
+    transform-origin: 6px 4px;
+    filter: drop-shadow(0 6px 12px rgba(0,0,0,0.24));
+    will-change: transform;
+  }
+  #press-ring {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    border: 3px solid rgba(255,255,255,0.9);
+    background: rgba(255,255,255,0.18);
+    transform: translate(-50%, -50%) scale(0);
+    pointer-events: none;
+    z-index: 9998;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <svg id="svg-defs" width="0" height="0" style="position:absolute">
+    <defs>
+      <!-- Goo filter for droplet -> toolbar -->
+      <filter id="goo-glass" x="-30%" y="-30%" width="160%" height="160%">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="14" result="blur"/>
+        <feColorMatrix in="blur" mode="matrix" values="
+          1 0 0 0 0
+          0 1 0 0 0
+          0 0 1 0 0
+          0 0 0 24 -10" result="goo"/>
+        <feComposite in="SourceGraphic" in2="goo" operator="atop"/>
+      </filter>
+      <!-- Chromatic SDF refraction filters populated dynamically -->
+      <filter id="glass-pill-refract" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+        <feImage id="pill-sdf-img" href="" result="disp" preserveAspectRatio="none"/>
+        <feDisplacementMap in="SourceGraphic" in2="disp" scale="26" xChannelSelector="R" yChannelSelector="G" result="dispR"/>
+        <feDisplacementMap in="SourceGraphic" in2="disp" scale="30" xChannelSelector="R" yChannelSelector="G" result="dispG"/>
+        <feDisplacementMap in="SourceGraphic" in2="disp" scale="34" xChannelSelector="R" yChannelSelector="G" result="dispB"/>
+        <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="R"/>
+        <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="G"/>
+        <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="B"/>
+        <feBlend in="R" in2="G" mode="screen" result="RG"/>
+        <feBlend in="RG" in2="B" mode="screen"/>
+      </filter>
+      <filter id="glass-orb-refract" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+        <feImage id="orb-sdf-img" href="" result="disp" preserveAspectRatio="none"/>
+        <feDisplacementMap in="SourceGraphic" in2="disp" scale="34" xChannelSelector="R" yChannelSelector="G" result="dispR"/>
+        <feDisplacementMap in="SourceGraphic" in2="disp" scale="40" xChannelSelector="R" yChannelSelector="G" result="dispG"/>
+        <feDisplacementMap in="SourceGraphic" in2="disp" scale="46" xChannelSelector="R" yChannelSelector="G" result="dispB"/>
+        <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="R"/>
+        <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="G"/>
+        <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="B"/>
+        <feBlend in="R" in2="G" mode="screen" result="RG"/>
+        <feBlend in="RG" in2="B" mode="screen"/>
+      </filter>
+    </defs>
+  </svg>
+
+  <div id="camera">
+    <!-- LAYER 1: OPEN (Wordmark + Pill) -->
+    <div id="layer-open" class="layer">
+      <div id="wordmark-wrap">
+        <span class="wm-char" data-i="0">c</span>
+        <span class="wm-char" data-i="1">l</span>
+        <span class="wm-char" data-i="2">i</span>
+        <span class="wm-char" data-i="3">p</span>
+        <span class="wm-char" data-i="4">t</span>
+        <span class="wm-char" data-i="5">u</span>
+        <span class="wm-char" data-i="6">r</span>
+        <span class="wm-char" data-i="7">e</span>
+        <span class="wm-char" data-i="8">.</span>
+      </div>
+    </div>
+
+    <!-- LAYER 2: GRID & BENTO -->
+    <div id="layer-grid" class="layer">
+      <div id="grid-layer"></div>
+    </div>
+
+    <!-- LAYER 3: HERO PHOTO + GLASS + LOCK SCREEN + PHONE -->
+    <div id="layer-phone" class="layer">
+      <div id="phone-shell">
+        <div id="phone-screen">
+          <!-- Aligned Day -> Golden Hour Photo -->
+          <img id="hero-day" class="scene-bg-img" src="./assets/photo_day.jpg" alt="">
+          <img id="hero-golden" class="scene-bg-img" src="./assets/photo_golden.jpg" alt="">
+          <!-- Second Photo (opens inside orb & becomes lock screen) -->
+          <div id="orb-photo-wrap" style="position:absolute;inset:0;overflow:hidden;">
+            <img id="hero-wall-photo" class="scene-bg-img" src="./assets/photo_04.jpg" alt="">
+            <div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0.28) 0%,rgba(0,0,0,0) 34%,rgba(0,0,0,0.38) 100%);pointer-events:none;"></div>
+          </div>
+
+          <!-- Glass Word: "light." (per-glyph SDF clones) -->
+          <div id="glass-word-layer" style="position:absolute;inset:0;pointer-events:none;"></div>
+
+          <!-- Gooey Glass Droplet -> Toolbar -> Slider -> Orb -->
+          <div id="glass-ui-wrap" style="position:absolute;inset:0;pointer-events:none;">
+            <div id="glass-goo-group" style="position:absolute;inset:0;filter:url(#goo-glass);">
+              <div id="glass-droplet" style="position:absolute;background:rgba(255,255,255,0.35);"></div>
+            </div>
+            <!-- Refracted Glass Toolbar / Slider / Lens -->
+            <div id="glass-toolbar" class="glass-clone-wrap">
+              <div id="glass-toolbar-scene" style="position:absolute;width:1440px;height:1440px;filter:url(#glass-pill-refract);">
+                <img class="scene-bg-img tb-day" src="./assets/photo_day.jpg" alt="">
+                <img class="scene-bg-img tb-golden" src="./assets/photo_golden.jpg" alt="">
+              </div>
+              <div class="glass-rim"></div>
+              <div id="toolbar-icons" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:space-around;padding:0 36px;">
+                <!-- Adjust Icon -->
+                <svg id="icon-adjust" width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round">
+                  <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+                </svg>
+                <!-- Crop Icon -->
+                <svg id="icon-crop" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>
+                </svg>
+                <!-- Share / Frame Icon -->
+                <svg id="icon-frame" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="8" y="8" width="8" height="8"/>
+                </svg>
+              </div>
+              <!-- Slider Track & Labels -->
+              <div id="slider-ui" style="position:absolute;inset:0;display:flex;align-items:center;padding:0 38px;gap:22px;">
+                <span style="font-size:22px;font-weight:500;color:rgba(255,255,255,0.9);letter-spacing:-0.01em;">Day</span>
+                <div style="position:relative;flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,0.32);">
+                  <div id="slider-fill" style="position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#FFFFFF;"></div>
+                </div>
+                <span style="font-size:22px;font-weight:500;color:rgba(255,255,255,0.9);letter-spacing:-0.01em;">Golden</span>
+              </div>
+            </div>
+
+            <!-- Glass Lens Knob (expands while held) -->
+            <div id="glass-lens" class="glass-clone-wrap">
+              <div id="glass-lens-scene" style="position:absolute;width:1440px;height:1440px;filter:url(#glass-orb-refract);">
+                <img class="scene-bg-img lens-day" src="./assets/photo_day.jpg" alt="">
+                <img class="scene-bg-img lens-golden" src="./assets/photo_golden.jpg" alt="">
+              </div>
+              <div class="glass-rim" style="border-radius:50%;"></div>
+            </div>
+
+            <!-- Lock Screen Glass Clock & Date -->
+            <div id="lock-clock-wrap" style="position:absolute;left:0;right:0;top:170px;display:flex;flex-direction:column;align-items:center;">
+              <div class="mask-line" style="height:44px;">
+                <div id="lock-date" style="font-size:32px;font-weight:500;color:rgba(255,255,255,0.92);letter-spacing:-0.01em;text-shadow:0 2px 16px rgba(0,0,0,0.22);">Sunday, Nov 29</div>
+              </div>
+              <div class="mask-line" style="height:220px;margin-top:8px;">
+                <div id="lock-time" style="font-family:'Archivo',sans-serif;font-variation-settings:'wdth' 112,'wght' 700;font-size:196px;line-height:1;color:rgba(255,255,255,0.86);letter-spacing:-0.04em;text-shadow:0 8px 32px rgba(0,0,0,0.18);">09:41</div>
+              </div>
+            </div>
+
+            <!-- Lock Screen Home Bar -> Glass Music Player -->
+            <div id="lock-music-bar" class="glass-clone-wrap">
+              <div id="lock-music-scene" style="position:absolute;width:1440px;height:1440px;filter:url(#glass-pill-refract);">
+                <img class="scene-bg-img" src="./assets/photo_04.jpg" alt="">
+              </div>
+              <div class="glass-rim"></div>
+              <div id="music-player-content" style="position:absolute;left:0;top:0;width:780px;height:136px;transform-origin:0 0;display:flex;align-items:center;padding:0 36px;gap:26px;">
+                <img src="./assets/clipture_icon.png" style="width:88px;height:88px;border-radius:18px;object-fit:cover;flex-shrink:0;">
+                <div style="flex:1;min-width:0;white-space:nowrap;">
+                  <div style="font-size:28px;font-weight:600;color:#FFFFFF;letter-spacing:-0.02em;">Clipture v0.3.0</div>
+                  <div style="font-size:22px;font-weight:400;color:rgba(255,255,255,0.78);margin-top:4px;">100% Local-First · On-Device</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:22px;flex-shrink:0;">
+                  <svg width="34" height="34" viewBox="0 0 24 24" fill="#FFFFFF"><rect x="6" y="4" width="4" height="16" rx="1.5"/><rect x="14" y="4" width="4" height="16" rx="1.5"/></svg>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dynamic Island -->
+          <div id="dynamic-island"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- LAYER 4: STAGE (Stage Backdrop + Mac Safari Window + Flying Liquid + Floating Photo) -->
+    <div id="layer-stage" class="layer">
+      <!-- Liquid blob flying from Dynamic Island to Mac Window -->
+      <div id="island-blob" style="position:absolute;background:#0B0B0C;"></div>
+
+      <!-- Mac Safari Browser Window -->
+      <div id="mac-window">
+        <!-- Safari Chrome -->
+        <div id="safari-chrome" style="height:64px;background:#EFECE4;border-bottom:1px solid rgba(11,11,12,0.1);display:flex;align-items:center;padding:0 22px;gap:18px;">
+          <div style="display:flex;gap:10px;">
+            <span style="width:14px;height:14px;border-radius:50%;background:#FF5F57;"></span>
+            <span style="width:14px;height:14px;border-radius:50%;background:#FEBC2E;"></span>
+            <span style="width:14px;height:14px;border-radius:50%;background:#28C840;"></span>
+          </div>
+          <div id="safari-tab" style="margin-left:16px;height:40px;padding:0 22px;border-radius:10px;background:#F6F4EE;border:1px solid rgba(11,11,12,0.1);display:flex;align-items:center;gap:10px;font-size:17px;font-weight:500;color:#0B0B0C;">
+            <img src="./assets/clipture_icon.png" style="width:20px;height:20px;border-radius:5px;">
+            clipture.app
+          </div>
+          <div style="flex:1;height:36px;border-radius:10px;background:rgba(11,11,12,0.05);display:flex;align-items:center;justify-content:center;font-size:15px;color:rgba(11,11,12,0.5);">clipture.app · Local-First</div>
+        </div>
+        <!-- Safari Viewport -->
+        <div id="safari-viewport" style="position:relative;width:100%;height:calc(100% - 64px);overflow:hidden;background:#F6F4EE;">
+          <div id="safari-page-empty" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(11,11,12,0.35);font-size:24px;">New Tab</div>
+          <div id="safari-page-content" style="position:absolute;left:0;right:0;top:0;padding:42px 56px 120px;">
+            <!-- Nav -->
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:44px;">
+              <div style="display:flex;align-items:center;gap:12px;">
+                <img src="./assets/clipture_icon.png" style="width:40px;height:40px;border-radius:10px;">
+                <span style="font-family:'Archivo',sans-serif;font-weight:800;font-variation-settings:'wdth' 125,'wght' 800;font-size:34px;color:#0B0B0C;letter-spacing:-0.03em;">clipture.</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:24px;font-size:17px;color:rgba(11,11,12,0.75);">
+                <span>Privacy Guard</span><span>⌥⌘V Popup</span>
+                <div id="nav-order-btn" style="background:#0B0B0C;color:#F6F4EE;padding:12px 24px;border-radius:999px;font-weight:500;font-size:17px;">Get Clipture</div>
+              </div>
+            </div>
+            <!-- Hero Dropzone -->
+            <div style="display:flex;flex-direction:column;align-items:center;text-align:center;">
+              <div style="font-family:'Archivo',sans-serif;font-weight:800;font-variation-settings:'wdth' 115,'wght' 800;font-size:56px;line-height:1.04;letter-spacing:-0.03em;color:#0B0B0C;margin-bottom:28px;">Your clipboard remembers<br>everything. Locally.</div>
+              <div id="hero-dropzone" style="position:relative;width:760px;height:460px;border-radius:20px;background:#EAE6DA;border:2px dashed rgba(11,11,12,0.22);display:flex;align-items:center;justify-content:center;overflow:hidden;">
+                <span id="dropzone-hint" style="font-size:20px;color:rgba(11,11,12,0.45);">Drop clip into Clipture vault</span>
+                <img id="dropped-hero-img" src="./assets/clipture_app.png" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;visibility:hidden;">
+              </div>
+            </div>
+            <!-- Product Card Section (revealed on scroll) -->
+            <div id="product-card" style="margin-top:84px;background:#FFFFFF;border-radius:28px;padding:42px;border:1px solid rgba(11,11,12,0.12);display:flex;gap:44px;align-items:center;">
+              <!-- Framed Clipture App Preview (mat & border grow out) -->
+              <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:24px;background:#F6F4EE;border-radius:20px;min-height:460px;">
+                <div id="product-frame-outer" style="position:relative;padding:0px;background:#2C221E;box-shadow:0 24px 60px rgba(0,0,0,0.2);overflow:hidden;">
+                  <div id="frame-color-paint" style="position:absolute;inset:0;background:#1A1A1C;transform-origin:left center;"></div>
+                  <div id="product-mat" style="position:relative;padding:0px;background:#EAE6DA;z-index:2;">
+                    <img id="product-print-img" src="./assets/clipture_app.png" style="width:420px;height:260px;object-fit:cover;display:block;">
+                  </div>
+                </div>
+              </div>
+              <!-- Options -->
+              <div style="width:350px;display:flex;flex-direction:column;gap:22px;">
+                <div>
+                  <div style="display:inline-block;padding:5px 10px;border-radius:6px;background:#CDE8D5;border:1.5px solid #0B0B0C;font-size:12px;letter-spacing:0.06em;color:#0B0B0C;font-weight:700;">LOCAL-ONLY · PRIVACY GUARD</div>
+                  <div style="font-family:'Archivo',sans-serif;font-weight:800;font-size:32px;color:#0B0B0C;margin-top:10px;letter-spacing:-0.02em;">Clipture v0.3.0</div>
+                </div>
+                <div>
+                  <div style="font-size:15px;font-weight:500;color:rgba(11,11,12,0.6);margin-bottom:10px;">Clip Theme</div>
+                  <div style="display:flex;gap:14px;">
+                    <div id="swatch-walnut" style="width:42px;height:42px;border-radius:50%;background:#EDE7D3;border:3px solid transparent;"></div>
+                    <div id="swatch-black" style="width:42px;height:42px;border-radius:50%;background:#1A1A1C;border:3px solid transparent;"></div>
+                    <div id="swatch-oak" style="width:42px;height:42px;border-radius:50%;background:#CDE8D5;border:3px solid transparent;"></div>
+                  </div>
+                </div>
+                <div>
+                  <div style="font-size:15px;font-weight:500;color:rgba(11,11,12,0.6);margin-bottom:10px;">Quick Cursor Popup</div>
+                  <div style="display:flex;gap:10px;">
+                    <div id="size-16" style="padding:10px 18px;border-radius:12px;border:1.5px solid rgba(11,11,12,0.16);font-size:16px;font-weight:500;color:#0B0B0C;">⌘C Copy</div>
+                    <div id="size-24" style="padding:10px 18px;border-radius:12px;border:1.5px solid rgba(11,11,12,0.16);font-size:16px;font-weight:500;color:#0B0B0C;">⌥⌘V Popup</div>
+                  </div>
+                </div>
+                <div id="order-print-btn" style="margin-top:8px;height:62px;border-radius:999px;background:#0B0B0C;color:#F6F4EE;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:600;letter-spacing:-0.01em;">Download .dmg (3.9 MB)</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Flying Nav Button -->
+      <div id="flying-nav-btn" style="position:absolute;background:#0B0B0C;color:#F6F4EE;border-radius:999px;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:19px;">Get Clipture</div>
+
+      <!-- Dragged Floating Photo Card -->
+      <div id="drag-photo-card" style="position:absolute;overflow:hidden;box-shadow:0 30px 70px rgba(0,0,0,0.28);">
+        <img src="./assets/clipture_app.png" style="width:100%;height:100%;object-fit:cover;display:block;">
+      </div>
+    </div>
+
+    <!-- LAYER 5: WALL (Real Gallery Footage + Hanging Framed Clipture Showcase) -->
+    <div id="layer-wall" class="layer">
+      <canvas id="wall-canvas" width="1440" height="1440" style="position:absolute;inset:0;width:1440px;height:1440px;"></canvas>
+      <!-- Framed Clipture print mounted on wall -->
+      <div id="wall-print-wrap" style="position:absolute;left:720px;top:630px;transform:translate(-50%,-50%);background:#1A1A1C;padding:24px;box-shadow:0 36px 80px rgba(0,0,0,0.42), 0 4px 12px rgba(0,0,0,0.28);">
+        <div style="background:#F6F4EE;padding:38px 32px;box-shadow:inset 0 2px 8px rgba(0,0,0,0.14);display:flex;flex-direction:column;align-items:center;gap:18px;">
+          <img src="./assets/clipture_app.png" style="width:420px;height:256px;object-fit:cover;display:block;border:2px solid #0B0B0C;">
+          <div style="width:100%;display:flex;align-items:center;justify-content:space-between;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <img src="./assets/clipture_icon.png" style="width:32px;height:32px;border-radius:8px;">
+              <span style="font-family:'Archivo',sans-serif;font-weight:800;font-size:20px;color:#0B0B0C;letter-spacing:-0.02em;">clipture.</span>
+            </div>
+            <span style="font-size:13px;font-weight:600;color:rgba(11,11,12,0.55);letter-spacing:0.04em;">100% LOCAL-FIRST</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SHARED MORPHING BLACK PILL (Open pill -> Clipture Capture morph -> Flood -> Return pill) -->
+    <div id="hero-pill" style="visibility:hidden;">
+      <div class="mask-line" id="pill-mask" style="width:100%;height:100%;position:relative;display:flex;align-items:center;justify-content:center;">
+        <span id="pill-label">Copy</span>
+        <!-- Order Morph Content -->
+        <div id="order-morph-wrap" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:18px;padding:0 40px;">
+          <svg id="order-check-svg" width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#F6F4EE" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <path id="order-check-path" d="M5 13l4 4L19 7"/>
+          </svg>
+          <span id="order-status-text" style="font-size:36px;font-weight:600;color:#F6F4EE;letter-spacing:-0.02em;white-space:nowrap;">Ordered</span>
+          <div id="order-progress-track" style="width:180px;height:8px;border-radius:4px;background:rgba(246,244,238,0.22);overflow:hidden;">
+            <div id="order-progress-fill" style="height:100%;background:#F6F4EE;border-radius:4px;"></div>
+          </div>
+          <div id="order-route-wrap" style="position:relative;width:190px;height:36px;display:flex;align-items:center;">
+            <div style="position:absolute;left:0;right:0;height:3px;background:rgba(246,244,238,0.28);border-radius:2px;"></div>
+            <div id="order-van" style="position:absolute;left:0;top:4px;">
+              <svg width="32" height="26" viewBox="0 0 24 20" fill="#F6F4EE"><path d="M1 3h14v10H1zM15 6h4l3 4v3h-7z"/><circle cx="6" cy="15" r="2.5"/><circle cx="18" cy="15" r="2.5"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SHARED 6-BLADE IRIS OVERLAY -->
+    <svg id="iris-svg" viewBox="0 0 1440 1440" style="visibility:hidden;"></svg>
+
+    <!-- CURSOR & LONG-PRESS RING -->
+    <div id="press-ring"></div>
+    <svg id="cursor" viewBox="0 0 32 32">
+      <path d="M6 3 L6 26 L12.2 20.5 L16.8 29 L20.2 27.2 L15.6 18.6 L24 18.2 Z" fill="#0B0B0C" stroke="#F6F4EE" stroke-width="2.2" stroke-linejoin="round"/>
+    </svg>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// 1. MATH & CLOSED-FORM SPRING ENGINE
+// ============================================================
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+const smoothstep = (a, b, v) => {
+  const u = invLerp(a, b, v);
+  return u * u * (3 - 2 * u);
+};
+
+// Closed-form unit step response of damped harmonic oscillator
+function springStep(tau, omega = 18, zeta = 0.78) {
+  if (tau <= 0) return 0;
+  if (zeta < 1) {
+    const wd = omega * Math.sqrt(1 - zeta * zeta);
+    const e = Math.exp(-zeta * omega * tau);
+    return 1 - e * (Math.cos(wd * tau) + (zeta * omega / wd) * Math.sin(wd * tau));
+  } else if (Math.abs(zeta - 1) < 1e-4) {
+    return 1 - Math.exp(-omega * tau) * (1 + omega * tau);
+  } else {
+    const s = Math.sqrt(zeta * zeta - 1);
+    const r1 = -omega * (zeta - s);
+    const r2 = -omega * (zeta + s);
+    return 1 - (r2 * Math.exp(r1 * tau) - r1 * Math.exp(r2 * tau)) / (r2 - r1);
+  }
+}
+
+// Multi-target spring: sum of step responses from initial value
+function multiSpring(t, initial, changes) {
+  let val = initial;
+  let prevTarget = initial;
+  for (const ch of changes) {
+    const delta = ch.to - prevTarget;
+    val += delta * springStep(t - ch.t, ch.w ?? 18, ch.z ?? 0.8);
+    prevTarget = ch.to;
+  }
+  return val;
+}
+
+// ============================================================
+// 2. SDF GENERATORS (Rounded Rect & Per-Glyph Canvas SDF)
+// ============================================================
+function makeRoundedRectSDF(w, h, r, edgeBand = 24) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+  const hx = w / 2 - r;
+  const hy = h / 2 - r;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const px = x + 0.5 - w / 2;
+      const py = y + 0.5 - h / 2;
+      const qx = Math.abs(px) - hx;
+      const qy = Math.abs(py) - hy;
+      const dx = Math.max(qx, 0);
+      const dy = Math.max(qy, 0);
+      const dist = Math.hypot(dx, dy) + Math.min(Math.max(qx, qy), 0) - r; // < 0 inside
+      const inside = -dist;
+      let gx = 0, gy = 0;
+      if (inside >= 0 && inside < edgeBand) {
+        const mag = Math.pow(1 - inside / edgeBand, 1.4);
+        // Outward normal
+        if (dx > 0 || dy > 0) {
+          const len = Math.hypot(dx, dy) || 1;
+          gx = Math.sign(px) * (dx / len) * mag;
+          gy = Math.sign(py) * (dy / len) * mag;
+        } else {
+          if (qx > qy) gx = Math.sign(px) * mag;
+          else gy = Math.sign(py) * mag;
+        }
+      }
+      const idx = (y * w + x) * 4;
+      d[idx] = Math.round(clamp(128 + gx * 127, 0, 255));
+      d[idx + 1] = Math.round(clamp(128 + gy * 127, 0, 255));
+      d[idx + 2] = 128;
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+// Build SDF displacement map, mask, and rim highlight for a single glyph
+function buildGlyphAssets(char, boxSize = 220, fontSize = 185) {
+  const maskC = document.createElement('canvas');
+  maskC.width = boxSize; maskC.height = boxSize;
+  const mctx = maskC.getContext('2d');
+  mctx.fillStyle = '#000';
+  mctx.font = `800 ${fontSize}px Archivo, sans-serif`;
+  mctx.textAlign = 'center';
+  mctx.textBaseline = 'middle';
+  mctx.fillText(char, boxSize / 2, boxSize / 2 + 8);
+  const maskData = mctx.getImageData(0, 0, boxSize, boxSize).data;
+
+  // Compute approximate distance inside glyph via 2-pass Chamfer
+  const N = boxSize * boxSize;
+  const dist = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    dist[i] = maskData[i * 4 + 3] > 128 ? 999 : 0;
+  }
+  for (let y = 1; y < boxSize - 1; y++) {
+    for (let x = 1; x < boxSize - 1; x++) {
+      const i = y * boxSize + x;
+      if (dist[i] > 0) {
+        dist[i] = Math.min(dist[i], dist[i - 1] + 1, dist[i - boxSize] + 1, dist[i - boxSize - 1] + 1.414, dist[i - boxSize + 1] + 1.414);
+      }
+    }
+  }
+  for (let y = boxSize - 2; y >= 1; y--) {
+    for (let x = boxSize - 2; x >= 1; x--) {
+      const i = y * boxSize + x;
+      if (dist[i] > 0) {
+        dist[i] = Math.min(dist[i], dist[i + 1] + 1, dist[i + boxSize] + 1, dist[i + boxSize + 1] + 1.414, dist[i + boxSize - 1] + 1.414);
+      }
+    }
+  }
+
+  const dispC = document.createElement('canvas');
+  dispC.width = boxSize; dispC.height = boxSize;
+  const dctx = dispC.getContext('2d');
+  const dImg = dctx.createImageData(boxSize, boxSize);
+
+  const rimC = document.createElement('canvas');
+  rimC.width = boxSize; rimC.height = boxSize;
+  const rctx = rimC.getContext('2d');
+  const rImg = rctx.createImageData(boxSize, boxSize);
+
+  const band = 18;
+  for (let y = 1; y < boxSize - 1; y++) {
+    for (let x = 1; x < boxSize - 1; x++) {
+      const i = y * boxSize + x;
+      const p = i * 4;
+      const d = dist[i];
+      let gx = 0, gy = 0;
+      if (d > 0 && d < band) {
+        const nx = (dist[i - 1] - dist[i + 1]) * 0.5;
+        const ny = (dist[i - boxSize] - dist[i + boxSize]) * 0.5;
+        const len = Math.hypot(nx, ny) || 1;
+        const mag = Math.pow(1 - d / band, 1.2);
+        gx = (nx / len) * mag;
+        gy = (ny / len) * mag;
+        // Top-left rim highlight
+        const spec = Math.max(0, -(nx / len) * 0.707 - (ny / len) * 0.707) * mag;
+        const alpha = Math.round(clamp(spec * 230 + mag * 45, 0, 255));
+        rImg.data[p] = 255; rImg.data[p + 1] = 255; rImg.data[p + 2] = 255;
+        rImg.data[p + 3] = alpha;
+      }
+      dImg.data[p] = Math.round(clamp(128 + gx * 127, 0, 255));
+      dImg.data[p + 1] = Math.round(clamp(128 + gy * 127, 0, 255));
+      dImg.data[p + 2] = 128;
+      dImg.data[p + 3] = 255;
+    }
+  }
+  dctx.putImageData(dImg, 0, 0);
+  rctx.putImageData(rImg, 0, 0);
+  return {
+    maskUrl: maskC.toDataURL('image/png'),
+    dispUrl: dispC.toDataURL('image/png'),
+    rimUrl: rimC.toDataURL('image/png'),
+  };
+}
+
+// ============================================================
+// 3. 6-BLADE IRIS GEOMETRY (Two vertices, edge extensions, short arc)
+// ============================================================
+function buildIrisPaths(rOpen, cx = 720, cy = 720, rOuter = 1100) {
+  const paths = [];
+  const r = Math.max(0.5, rOpen);
+  for (let k = 0; k < 6; k++) {
+    const a1 = (k * Math.PI) / 3;
+    const a2 = ((k + 1) * Math.PI) / 3;
+    // Two inner vertices on the aperture circle
+    const v1x = cx + r * Math.cos(a1);
+    const v1y = cy + r * Math.sin(a1);
+    const v2x = cx + r * Math.cos(a2);
+    const v2y = cy + r * Math.sin(a2);
+    // Edge direction along chord (v1 -> v2) extended to outer circle
+    const dx = Math.cos(a2) - Math.cos(a1);
+    const dy = Math.sin(a2) - Math.sin(a1);
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    // Both edge extensions: forward from v2, and rotated +60deg from v1
+    const o1x = v2x + ux * rOuter;
+    const o1y = v2y + uy * rOuter;
+    const aPrev = a1 + Math.PI / 3;
+    const ux2 = Math.cos(a1 + Math.PI * 2 / 3), uy2 = Math.sin(a1 + Math.PI * 2 / 3);
+    const o2x = v1x + ux2 * rOuter;
+    const o2y = v1y + uy2 * rOuter;
+    // Short arc connecting the two outer endpoints
+    paths.push(`M ${v1x.toFixed(1)} ${v1y.toFixed(1)} L ${v2x.toFixed(1)} ${v2y.toFixed(1)} L ${o1x.toFixed(1)} ${o1y.toFixed(1)} A ${rOuter} ${rOuter} 0 0 1 ${o2x.toFixed(1)} ${o2y.toFixed(1)} Z`);
+  }
+  return paths;
+}
+
+// ============================================================
+// 4. ASSET & DOM INITIALIZATION
+// ============================================================
+const CLIP_CARDS = [
+  { type: 'IMAGE', tag: 'SCREENSHOT', img: './assets/clipture_app.png', bg: '#EAE6DA' },
+  { type: 'CODE', tag: 'CODE · TS', code: 'export function useDebounce<T>(val: T)', bg: '#EFECE4' },
+  { type: 'URL', tag: 'URL', code: 'https://tauri.app/start/', bg: '#F6F4EE' },
+  { type: 'SECRET', tag: 'PRIVACY GUARD', code: 'OPENAI••••••••••••5v4c', bg: '#E3EFE6' },
+  { type: 'IMAGE', tag: 'CLIP · IMAGE', img: './assets/photo_day.jpg', bg: '#EAE6DA' }, // index 4 = center tile
+  { type: 'ERROR LOG', tag: 'ERROR LOG', code: 'TypeError: searchClips (line 42)', bg: '#F7E7E4' },
+  { type: 'CLIPTURE', tag: 'LOCAL-FIRST', img: './assets/clipture_icon.png', bg: '#EDE7D3' },
+  { type: 'NOTE', tag: 'QUICK POPUP', code: '⌥⌘V  Paste right at cursor', bg: '#EFECE4' },
+  { type: 'FILE', tag: 'FILE · DMG', code: 'Clipture-0.3.0.dmg · 3.9 MB', bg: '#E6ECF2' },
+];
+
+// Build 3x3 grid tiles with real Clipture clip cards
+const gridLayer = document.getElementById('grid-layer');
+const gridTiles = CLIP_CARDS.map((item, idx) => {
+  const el = document.createElement('div');
+  el.className = 'grid-tile';
+  el.style.background = item.bg;
+  el.style.border = idx === 4 ? 'none' : '2px solid #0B0B0C';
+  if (item.img) {
+    const img = document.createElement('img');
+    img.src = item.img;
+    if (idx === 6) { img.style.objectFit = 'contain'; img.style.padding = '36px'; }
+    el.appendChild(img);
+  } else {
+    el.style.padding = '26px';
+    el.style.display = 'flex';
+    el.style.flexDirection = 'column';
+    el.style.justifyContent = 'space-between';
+    el.innerHTML = `
+      <div style="display:inline-flex;align-self:flex-start;padding:5px 11px;border-radius:6px;border:1.5px solid #0B0B0C;background:#FFFFFF;font-size:13px;font-weight:700;letter-spacing:0.05em;color:#0B0B0C;">${item.tag}</div>
+      <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:20px;line-height:1.35;font-weight:600;color:#0B0B0C;word-break:break-word;">${item.code}</div>
+    `;
+  }
+  gridLayer.appendChild(el);
+  return el;
+});
+
+// Build 6 iris blade paths
+const irisSvg = document.getElementById('iris-svg');
+const irisBlades = [];
+for (let i = 0; i < 6; i++) {
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('fill', '#0B0B0C');
+  p.setAttribute('stroke', 'rgba(255,255,255,0.08)');
+  p.setAttribute('stroke-width', '1');
+  irisSvg.appendChild(p);
+  irisBlades.push(p);
+}
+
+// Populate SDF displacement maps
+document.getElementById('pill-sdf-img').setAttribute('href', makeRoundedRectSDF(256, 128, 64, 28));
+document.getElementById('orb-sdf-img').setAttribute('href', makeRoundedRectSDF(256, 256, 128, 42));
+
+// Build Glass Word "local." glyphs once fonts are ready
+const GLASS_WORD = ['l', 'o', 'c', 'a', 'l', '.'];
+const glassGlyphEls = [];
+let initialized = false;
+let wallVideo = null;
+let wallVideoReady = false;
+
+async function ensureInit() {
+  if (initialized) return;
+  initialized = true;
+  await document.fonts.ready;
+
+  const svgDefs = document.querySelector('#svg-defs defs');
+  const gwLayer = document.getElementById('glass-word-layer');
+  const box = 220;
+  const xStart = 720 - (GLASS_WORD.length * 108) / 2 + 54;
+
+  GLASS_WORD.forEach((ch, idx) => {
+    const assets = buildGlyphAssets(ch, box, 185);
+    const fid = `glyph-refract-${idx}`;
+    const f = document.createElementNS('http://www.w3.org/2000/svg', 'filter');
+    f.setAttribute('id', fid);
+    f.setAttribute('color-interpolation-filters', 'sRGB');
+    f.innerHTML = `
+      <feImage href="${assets.dispUrl}" result="disp" preserveAspectRatio="none"/>
+      <feDisplacementMap in="SourceGraphic" in2="disp" scale="24" xChannelSelector="R" yChannelSelector="G" result="dR"/>
+      <feDisplacementMap in="SourceGraphic" in2="disp" scale="29" xChannelSelector="R" yChannelSelector="G" result="dG"/>
+      <feDisplacementMap in="SourceGraphic" in2="disp" scale="34" xChannelSelector="R" yChannelSelector="G" result="dB"/>
+      <feColorMatrix in="dR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="R"/>
+      <feColorMatrix in="dG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="G"/>
+      <feColorMatrix in="dB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="B"/>
+      <feBlend in="R" in2="G" mode="screen" result="RG"/>
+      <feBlend in="RG" in2="B" mode="screen"/>
+    `;
+    svgDefs.appendChild(f);
+
+    const cx = xStart + idx * 106;
+    const cy = 720;
+    const wrap = document.createElement('div');
+    wrap.style.cssText = `
+      position:absolute;
+      left:${cx - box / 2}px;
+      top:${cy - box / 2}px;
+      width:${box}px;
+      height:${box}px;
+      -webkit-mask-image:url(${assets.maskUrl});
+      mask-image:url(${assets.maskUrl});
+      -webkit-mask-size:100% 100%;
+      mask-size:100% 100%;
+      filter:drop-shadow(0 14px 28px rgba(0,0,0,0.28));
+      transform-origin:center center;
+    `;
+    const sceneClone = document.createElement('div');
+    sceneClone.style.cssText = `
+      position:absolute;
+      left:${-(cx - box / 2)}px;
+      top:${-(cy - box / 2)}px;
+      width:1440px;
+      height:1440px;
+      filter:url(#${fid});
+    `;
+    const img = document.createElement('img');
+    img.src = './assets/photo_day.jpg';
+    img.className = 'scene-bg-img';
+    sceneClone.appendChild(img);
+
+    const rim = document.createElement('img');
+    rim.src = assets.rimUrl;
+    rim.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;';
+
+    wrap.appendChild(sceneClone);
+    wrap.appendChild(rim);
+    gwLayer.appendChild(wrap);
+    glassGlyphEls.push({ wrap, cx, cy });
+  });
+
+  // Load wall_intra.mp4 as blob URL for deterministic frame-accurate seeking
+  try {
+    const resp = await fetch('./assets/wall_intra.mp4');
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    wallVideo = document.createElement('video');
+    wallVideo.muted = true;
+    wallVideo.playsInline = true;
+    wallVideo.preload = 'auto';
+    wallVideo.src = url;
+    await new Promise((res) => {
+      wallVideo.addEventListener('loadeddata', res, { once: true });
+      wallVideo.load();
+    });
+    wallVideoReady = true;
+  } catch (e) {
+    console.warn('wall_intra.mp4 load error:', e);
+  }
+}
+
+async function seekWallVideo(vt) {
+  if (!wallVideoReady || !wallVideo) return;
+  const target = clamp(vt, 0, Math.max(0, wallVideo.duration - 0.05));
+  if (Math.abs(wallVideo.currentTime - target) > 0.004) {
+    await new Promise((res) => {
+      const onSeeked = () => { res(); };
+      wallVideo.addEventListener('seeked', onSeeked, { once: true });
+      wallVideo.currentTime = target;
+    });
+  }
+  const canvas = document.getElementById('wall-canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(wallVideo, 0, 0, 1440, 1440);
+}
+
+// ============================================================
+// 5. DETERMINISTIC TIMELINE: window.seek(t)
+//    54 beats @ 120 BPM = 27.0s (0.50s / beat)
+// ============================================================
+const B = 0.50; // seconds per beat
+
+function show(id, visible) {
+  document.getElementById(id).style.visibility = visible ? 'visible' : 'hidden';
+}
+
+// Grid 3x3 & Bento target rects
+const GRID_3X3 = (() => {
+  const size = 380, gap = 24, start = 720 - (3 * size + 2 * gap) / 2;
+  return Array.from({ length: 9 }, (_, i) => {
+    const r = Math.floor(i / 3), c = i % 3;
+    return { x: start + c * (size + gap), y: start + r * (size + gap), w: size, h: size, r: 22 };
+  });
+})();
+
+const BENTO_RECTS = [
+  { x: 132, y: 132, w: 380, h: 380, r: 24 }, // 0
+  { x: 536, y: 132, w: 460, h: 240, r: 24 }, // 1
+  { x: 1020, y: 132, w: 288, h: 240, r: 24 }, // 2
+  { x: 132, y: 536, w: 380, h: 420, r: 24 }, // 3
+  { x: 536, y: 396, w: 460, h: 560, r: 26 }, // 4 (Featured Hero Day!)
+  { x: 1020, y: 396, w: 288, h: 300, r: 24 }, // 5
+  { x: 132, y: 980, w: 520, h: 328, r: 24 }, // 6
+  { x: 676, y: 980, w: 320, h: 328, r: 24 }, // 7
+  { x: 1020, y: 720, w: 288, h: 588, r: 24 }, // 8
+];
+
+window.seek = async function(t) {
+  await ensureInit();
+
+  // ---- Screen-Studio Camera (scale, panX, panY) ----
+  const camScale = multiSpring(t, 1.0, [
+    { t: 0.45, to: 1.18, w: 14, z: 0.85 }, // subtle push on pill
+    { t: 1.50, to: 1.00, w: 14, z: 0.85 }, // pull back on iris open
+    { t: 3.90, to: 1.08, w: 12, z: 0.88 }, // bento hover
+    { t: 5.00, to: 1.00, w: 16, z: 0.86 }, // hero full-bleed
+    { t: 8.40, to: 1.12, w: 14, z: 0.86 }, // zoom on slider drag
+    { t: 9.50, to: 1.00, w: 14, z: 0.86 }, // lock screen pull back
+    { t: 13.8, to: 1.24, w: 12, z: 0.86 }, // zoom toward phone long-press
+    { t: 14.8, to: 1.06, w: 12, z: 0.88 }, // pan to Safari dropzone
+    { t: 16.4, to: 1.22, w: 12, z: 0.88 }, // zoom onto product card
+    { t: 18.6, to: 1.00, w: 14, z: 0.88 }, // isolate order pill
+    { t: 22.0, to: 1.00, w: 12, z: 0.90 }, // wall full frame
+    { t: 22.3, to: 1.06, w: 6,  z: 0.95 }, // gentle push on wall print
+    { t: 25.0, to: 1.00, w: 14, z: 0.88 },
+  ]);
+  const camX = multiSpring(t, 0, [
+    { t: 13.8, to: 210, w: 12, z: 0.86 },
+    { t: 14.8, to: -120, w: 12, z: 0.88 },
+    { t: 16.4, to: -140, w: 12, z: 0.88 },
+    { t: 18.6, to: 0, w: 14, z: 0.88 },
+  ]);
+  const camY = multiSpring(t, 0, [
+    { t: 8.40, to: -140, w: 14, z: 0.86 },
+    { t: 9.50, to: 0, w: 14, z: 0.86 },
+    { t: 13.8, to: -80, w: 12, z: 0.86 },
+    { t: 14.8, to: 40, w: 12, z: 0.88 },
+    { t: 16.4, to: -60, w: 12, z: 0.88 },
+    { t: 18.6, to: 0, w: 14, z: 0.88 },
+  ]);
+  document.getElementById('camera').style.transform =
+    `translate(${camX.toFixed(2)}px, ${camY.toFixed(2)}px) scale(${camScale.toFixed(4)})`;
+
+  // ---- ACT 1: OPEN (0.0s - 6.0s) & RETURN (25.0s - 27.0s) ----
+  const inOpenWordmark = t < 0.72 || t >= 25.8;
+  show('layer-open', inOpenWordmark);
+
+  if (inOpenWordmark) {
+    // Squeeze factor: 0 = full "frame.", 1 = collapsed into period
+    let sq = 0;
+    if (t < 0.72) {
+      sq = springStep(t - 0.30, 18, 0.85);
+    } else {
+      // Beat 52.5-54: springs back out from dot on beat return!
+      sq = 1 - springStep(t - 26.25, 16, 0.76);
+    }
+    sq = clamp(sq, 0, 1);
+    const chars = document.querySelectorAll('.wm-char');
+    const dotOffset = 315; // distance of period from center
+    const wdth = lerp(125, 62.5, sq);
+    const sx = lerp(1, 0.34, sq);
+    chars.forEach((el, idx) => {
+      if (idx < 8) {
+        // Move every letter toward the dot by the same factor
+        const approxX = (idx - 3.6) * 74;
+        const dx = (dotOffset - approxX) * sq;
+        el.style.fontVariationSettings = `"wdth" ${wdth.toFixed(1)}, "wght" 800`;
+        el.style.transform = `translateX(${dx.toFixed(2)}px) scaleX(${sx.toFixed(4)})`;
+        el.style.opacity = sq > 0.94 ? '0' : '1';
+      } else {
+        el.style.transform = `scale(${lerp(1, 0.8, sq).toFixed(4)})`;
+        el.style.opacity = sq > 0.92 ? '0' : '1';
+      }
+    });
+  }
+
+  // ---- SHARED HERO PILL (Beats 1-2, Beats 37-44, Beats 50-52.5) ----
+  const pillActive = (t >= 0.48 && t < 1.50) || (t >= 18.45 && t < 22.05) || (t >= 25.00 && t < 26.32);
+  const pill = document.getElementById('hero-pill');
+  show('hero-pill', pillActive);
+
+  if (pillActive) {
+    let pw = 36, ph = 36, pr = 18, px = 720, py = 720;
+    let labelY = 48, showEnter = false, showOrderMorph = false;
+
+    if (t < 1.50) {
+      // Dot grows into black pill, label rises inside it
+      const pGrow = springStep(t - 0.48, 17, 0.76);
+      const clickDip = 1 - 0.10 * (springStep(t - 0.98, 28, 0.7) - springStep(t - 1.12, 22, 0.8));
+      pw = lerp(34, 280, pGrow) * clickDip;
+      ph = lerp(34, 96, pGrow) * clickDip;
+      pr = ph / 2;
+      px = 720 + lerp(315, 0, pGrow);
+      labelY = lerp(52, 0, springStep(t - 0.56, 16, 0.8));
+      showEnter = true;
+    } else if (t < 22.05) {
+      // Order Morph (18.45s - 22.05s) + Flood (21.00s - 21.30s)
+      showOrderMorph = true;
+      const iso = springStep(t - 18.50, 16, 0.82);
+      px = lerp(940, 720, iso);
+      py = lerp(980, 720, iso);
+
+      // Width & height per order stage
+      const wTarget = multiSpring(t, 340, [
+        { t: 18.50, to: 340, w: 16, z: 0.8 }, // Ordered
+        { t: 19.45, to: 440, w: 16, z: 0.8 }, // Printing %
+        { t: 19.95, to: 460, w: 16, z: 0.8 }, // On its way
+        { t: 20.45, to: 320, w: 16, z: 0.8 }, // Delivered
+        { t: 20.85, to: 112, w: 18, z: 0.82 }, // Circle
+      ]);
+      const hTarget = multiSpring(t, 64, [
+        { t: 18.50, to: 112, w: 16, z: 0.8 },
+        { t: 20.85, to: 112, w: 18, z: 0.82 },
+      ]);
+      // Flood edge to edge past corners (~0.3s at t=21.00..21.30)
+      const flood = smoothstep(21.00, 21.32, t);
+      pw = lerp(wTarget, 2200, flood * flood);
+      ph = lerp(hTarget, 2200, flood * flood);
+      pr = ph / 2;
+
+      // Order sub-UI
+      const stText = document.getElementById('order-status-text');
+      const chkSvg = document.getElementById('order-check-svg');
+      const progTrk = document.getElementById('order-progress-track');
+      const progFill = document.getElementById('order-progress-fill');
+      const routeWrap = document.getElementById('order-route-wrap');
+      const van = document.getElementById('order-van');
+
+      if (t < 19.45) {
+        stText.textContent = 'Copied';
+        chkSvg.style.display = 'block';
+        progTrk.style.display = 'none';
+        routeWrap.style.display = 'none';
+      } else if (t < 19.95) {
+        const pct = Math.round(smoothstep(19.48, 19.90, t) * 100);
+        stText.textContent = `Masking ${pct}%`;
+        chkSvg.style.display = 'none';
+        progTrk.style.display = 'block';
+        progFill.style.width = `${pct}%`;
+        routeWrap.style.display = 'none';
+      } else if (t < 20.45) {
+        stText.textContent = '⌥⌘V Ready';
+        chkSvg.style.display = 'none';
+        progTrk.style.display = 'none';
+        routeWrap.style.display = 'flex';
+        const vanX = smoothstep(19.98, 20.42, t) * 155;
+        van.style.transform = `translateX(${vanX.toFixed(1)}px)`;
+      } else {
+        stText.textContent = 'Local';
+        chkSvg.style.display = 'block';
+        progTrk.style.display = 'none';
+        routeWrap.style.display = 'none';
+      }
+      document.getElementById('order-morph-wrap').style.opacity = t > 20.88 ? '0' : '1';
+    } else {
+      // Return: Wall flood (25.00) -> contracts to pill (25.50) -> dot (26.00) -> wordmark (26.25)
+      const cPill = springStep(t - 25.45, 16, 0.84);
+      const cDot = springStep(t - 25.95, 18, 0.84);
+      pw = lerp(2200, 280, cPill);
+      ph = lerp(2200, 96, cPill);
+      pw = lerp(pw, 30, cDot);
+      ph = lerp(ph, 30, cDot);
+      px = lerp(720, 720 + 315, cDot);
+      pr = ph / 2;
+    }
+
+    pill.style.left = `${px.toFixed(1)}px`;
+    pill.style.top = `${py.toFixed(1)}px`;
+    pill.style.width = `${pw.toFixed(1)}px`;
+    pill.style.height = `${ph.toFixed(1)}px`;
+    pill.style.borderRadius = `${pr.toFixed(1)}px`;
+    document.getElementById('pill-label').style.display = showEnter ? 'block' : 'none';
+    document.getElementById('pill-label').style.transform = `translateY(${labelY.toFixed(1)}px)`;
+    document.getElementById('order-morph-wrap').style.display = showOrderMorph ? 'flex' : 'none';
+  }
+
+  // ---- ACT 1B: 3x3 GRID & BENTO (1.50s - 5.50s) ----
+  const inGrid = t >= 1.50 && t < 5.55;
+  show('layer-grid', inGrid);
+
+  if (inGrid) {
+    // Circle -> square -> shrink to center tile (Beat 4 = 2.0s)
+    const sqP = springStep(t - 1.95, 16, 0.84);
+    // Unfold plus (Beat 5 = 2.5s), corners (Beat 6 = 3.0s)
+    const plusP = springStep(t - 2.48, 16, 0.82);
+    const cornP = springStep(t - 2.98, 16, 0.82);
+    // Reflow to bento (Beat 7 = 3.5s)
+    const bentoP = springStep(t - 3.48, 14, 0.84);
+    // Zoom into tile 4 (Beat 10 = 5.0s -> Beat 11.2 = 5.6s)
+    const zoomP = springStep(t - 4.98, 15, 0.86);
+
+    const centerStart = { x: 260, y: 260, w: 920, h: 920, r: 460 };
+    const centerSq = { x: 530, y: 530, w: 380, h: 380, r: 22 };
+
+    gridTiles.forEach((el, idx) => {
+      const g = GRID_3X3[idx];
+      const b = BENTO_RECTS[idx];
+      let x = lerp(g.x, b.x, bentoP);
+      let y = lerp(g.y, b.y, bentoP);
+      let w = lerp(g.w, b.w, bentoP);
+      let h = lerp(g.h, b.h, bentoP);
+      let r = lerp(g.r, b.r, bentoP);
+
+      if (idx === 4) {
+        // Center tile: starts as large circle, shrinks to 3x3 center, reflows to bento, then zooms to 1440x1440
+        const c1x = lerp(centerStart.x, centerSq.x, sqP);
+        const c1y = lerp(centerStart.y, centerSq.y, sqP);
+        const c1w = lerp(centerStart.w, centerSq.w, sqP);
+        const c1h = lerp(centerStart.h, centerSq.h, sqP);
+        const c1r = lerp(centerStart.r, centerSq.r, sqP);
+
+        x = lerp(c1x, b.x, bentoP);
+        y = lerp(c1y, b.y, bentoP);
+        w = lerp(c1w, b.w, bentoP);
+        h = lerp(c1h, b.h, bentoP);
+        r = lerp(c1r, b.r, bentoP);
+
+        // Zoom to full 1440x1440
+        x = lerp(x, 0, zoomP);
+        y = lerp(y, 0, zoomP);
+        w = lerp(w, 1440, zoomP);
+        h = lerp(h, 1440, zoomP);
+        r = lerp(r, 0, zoomP);
+
+        // Subtle press dip at Beat 9 (4.5s)
+        const press = 1 - 0.03 * (springStep(t - 4.48, 26, 0.7) - springStep(t - 4.88, 22, 0.8));
+        el.style.zIndex = '10';
+        el.style.transform = `scale(${press.toFixed(4)})`;
+      } else {
+        const isPlus = (idx === 1 || idx === 3 || idx === 5 || idx === 7);
+        const unfold = isPlus ? plusP : cornP;
+        // Unfold from behind center tile
+        const fromX = GRID_3X3[4].x, fromY = GRID_3X3[4].y;
+        x = lerp(fromX, x, unfold);
+        y = lerp(fromY, y, unfold);
+        // Push outward when center zooms
+        const pushOut = 1 + zoomP * 1.4;
+        const dx = (x + w / 2 - 720) * pushOut + 720 - w / 2;
+        const dy = (y + h / 2 - 720) * pushOut + 720 - h / 2;
+        x = dx; y = dy;
+        el.style.zIndex = isPlus ? '5' : '2';
+        el.style.transform = `scale(${lerp(0.85, 1, unfold).toFixed(4)})`;
+        el.style.opacity = unfold < 0.02 ? '0' : '1';
+      }
+
+      el.style.left = `${x.toFixed(1)}px`;
+      el.style.top = `${y.toFixed(1)}px`;
+      el.style.width = `${w.toFixed(1)}px`;
+      el.style.height = `${h.toFixed(1)}px`;
+      el.style.borderRadius = `${r.toFixed(1)}px`;
+    });
+  }
+
+  // ---- ACT 2 & 3A: PHONE / GLASS / LOCK SCREEN (5.50s - 15.60s) ----
+  const inPhone = t >= 5.50 && t < 15.60;
+  show('layer-phone', inPhone);
+
+  if (inPhone) {
+    // Phone pullback (Beat 24-25 = 12.0s - 12.8s) and slide left as Mac window opens (13.2s)
+    const pullP = springStep(t - 12.00, 14, 0.84);
+    const shiftLeftP = springStep(t - 13.00, 14, 0.84);
+    const phoneW = lerp(1440, 480, pullP);
+    const phoneH = lerp(1440, 1000, pullP);
+    const phoneR = lerp(0, 68, pullP);
+    const bezel = lerp(0, 16, pullP);
+    const phoneX = lerp(720, 325, shiftLeftP);
+    const phoneY = 720;
+
+    const shell = document.getElementById('phone-shell');
+    shell.style.left = `${phoneX.toFixed(1)}px`;
+    shell.style.top = `${phoneY.toFixed(1)}px`;
+    shell.style.width = `${phoneW.toFixed(1)}px`;
+    shell.style.height = `${phoneH.toFixed(1)}px`;
+    shell.style.borderRadius = `${phoneR.toFixed(1)}px`;
+    shell.style.padding = `${bezel.toFixed(1)}px`;
+    shell.style.boxShadow = pullP > 0.02 ? `0 40px 100px rgba(11,11,12,${(0.32 * pullP).toFixed(3)})` : 'none';
+
+    const screen = document.getElementById('phone-screen');
+    screen.style.borderRadius = `${Math.max(0, phoneR - bezel).toFixed(1)}px`;
+
+    // Dynamic Island visibility & pinch-off
+    const island = document.getElementById('dynamic-island');
+    const islandPinch = springStep(t - 12.85, 16, 0.82);
+    island.style.opacity = pullP > 0.1 ? '1' : '0';
+    island.style.transform = `translateX(-50%) scale(${lerp(1, 0.72, islandPinch).toFixed(3)})`;
+
+    // Day -> Golden Hour relighting (Beat 18 = 9.0s -> 9.45s)
+    const goldenMix = smoothstep(8.75, 9.45, t);
+    document.getElementById('hero-golden').style.opacity = goldenMix.toFixed(4);
+    document.querySelectorAll('.tb-golden, .lens-golden').forEach(el => {
+      el.style.opacity = goldenMix.toFixed(4);
+    });
+
+    // Glass Word "light." (Beat 12-14 = 6.0s - 7.0s)
+    const gwLayer = document.getElementById('glass-word-layer');
+    const showGlassWord = t >= 5.95 && t < 7.25;
+    gwLayer.style.visibility = showGlassWord ? 'inherit' : 'hidden';
+    if (showGlassWord) {
+      const meltP = springStep(t - 6.85, 16, 0.85);
+      glassGlyphEls.forEach((g, idx) => {
+        const pop = springStep(t - (6.00 + idx * 0.08), 22, 0.68);
+        const toDropX = (720 - g.cx) * meltP;
+        const toDropY = (1140 - g.cy) * meltP;
+        const s = pop * lerp(1, 0.25, meltP);
+        g.wrap.style.transform = `translate(${toDropX.toFixed(1)}px, ${toDropY.toFixed(1)}px) scale(${s.toFixed(4)})`;
+        g.wrap.style.opacity = meltP > 0.88 ? '0' : '1';
+      });
+    }
+
+    // Droplet -> Goo -> Toolbar -> Slider -> Orb (Beat 14-21 = 6.9s - 10.7s)
+    const tb = document.getElementById('glass-toolbar');
+    const tbScene = document.getElementById('glass-toolbar-scene');
+    const showTb = t >= 6.90 && t < 10.10;
+    tb.style.visibility = showTb ? 'inherit' : 'hidden';
+
+    if (showTb) {
+      const dropIn = springStep(t - 6.90, 18, 0.78);
+      const stretchTb = springStep(t - 7.25, 16, 0.78);
+      const toSlider = springStep(t - 7.95, 16, 0.80);
+      const toOrb = springStep(t - 9.48, 16, 0.82);
+
+      let w = lerp(96, 420, stretchTb);
+      w = lerp(w, 660, toSlider);
+      w = lerp(w, 130, toOrb);
+      let h = lerp(96, 104, stretchTb);
+      h = lerp(h, 130, toOrb);
+      let y = lerp(1140, 1180, stretchTb);
+      y = lerp(y, 720, toOrb);
+      const x = 720 - w / 2;
+      const top = y - h / 2;
+
+      tb.style.left = `${x.toFixed(1)}px`;
+      tb.style.top = `${top.toFixed(1)}px`;
+      tb.style.width = `${w.toFixed(1)}px`;
+      tb.style.height = `${h.toFixed(1)}px`;
+      tb.style.borderRadius = `${(h / 2).toFixed(1)}px`;
+      tb.style.transform = `scale(${dropIn.toFixed(4)})`;
+      tbScene.style.left = `${(-x).toFixed(1)}px`;
+      tbScene.style.top = `${(-top).toFixed(1)}px`;
+
+      document.getElementById('toolbar-icons').style.opacity = (stretchTb * (1 - toSlider)).toFixed(3);
+      document.getElementById('slider-ui').style.opacity = (toSlider * (1 - toOrb)).toFixed(3);
+      document.getElementById('slider-fill').style.width = `${(goldenMix * 100).toFixed(1)}%`;
+    }
+
+    // Glass Lens Knob while held (Beat 17-19 = 8.4s - 9.6s)
+    const lens = document.getElementById('glass-lens');
+    const lensScene = document.getElementById('glass-lens-scene');
+    const showLens = t >= 8.05 && t < 9.55;
+    lens.style.visibility = showLens ? 'inherit' : 'hidden';
+    if (showLens) {
+      const holdP = springStep(t - 8.42, 20, 0.72) - springStep(t - 9.42, 20, 0.8);
+      const size = lerp(42, 168, clamp(holdP, 0, 1));
+      const lx = lerp(520, 895, goldenMix);
+      const ly = 1180;
+      lens.style.left = `${(lx - size / 2).toFixed(1)}px`;
+      lens.style.top = `${(ly - size / 2).toFixed(1)}px`;
+      lens.style.width = `${size.toFixed(1)}px`;
+      lens.style.height = `${size.toFixed(1)}px`;
+      lens.style.borderRadius = '50%';
+      lensScene.style.left = `${(-(lx - size / 2)).toFixed(1)}px`;
+      lensScene.style.top = `${(-(ly - size / 2)).toFixed(1)}px`;
+      lensScene.style.transform = `scale(${lerp(1, 1.18, clamp(holdP, 0, 1)).toFixed(3)})`;
+      lensScene.style.transformOrigin = `${lx}px ${ly}px`;
+    }
+
+    // Second Photo opens inside Orb & expands to Lock Screen (Beat 20-21 = 9.9s - 10.9s)
+    const orbWrap = document.getElementById('orb-photo-wrap');
+    if (t < 9.90) {
+      orbWrap.style.visibility = 'hidden';
+    } else {
+      orbWrap.style.visibility = 'inherit';
+      const orbOpen = springStep(t - 9.95, 16, 0.82);
+      const orbExpand = springStep(t - 10.45, 14, 0.84);
+      const rad = lerp(0, 110, orbOpen) + lerp(0, 1000, orbExpand);
+      orbWrap.style.clipPath = `circle(${rad.toFixed(1)}px at 50% 50%)`;
+    }
+
+    // Lock Screen Clock & Date (Beat 22 = 11.0s)
+    const showClock = t >= 10.95;
+    document.getElementById('lock-clock-wrap').style.visibility = showClock ? 'inherit' : 'hidden';
+    if (showClock) {
+      const cP = springStep(t - 10.98, 16, 0.82);
+      document.getElementById('lock-date').style.transform = `translateY(${lerp(56, 0, cP).toFixed(1)}px)`;
+      document.getElementById('lock-time').style.transform = `translateY(${lerp(220, 0, cP).toFixed(1)}px)`;
+      // Scale clock proportionally when phone pulls back
+      const clockScale = lerp(1, 0.46, pullP);
+      document.getElementById('lock-clock-wrap').style.top = `${lerp(170, 92, pullP).toFixed(1)}px`;
+      document.getElementById('lock-clock-wrap').style.transform = `scale(${clockScale.toFixed(3)})`;
+    }
+
+    // Home bar -> Glass Music Player (Beat 23 = 11.5s)
+    const mBar = document.getElementById('lock-music-bar');
+    const mScene = document.getElementById('lock-music-scene');
+    const showMusic = t >= 11.35;
+    mBar.style.visibility = showMusic ? 'inherit' : 'hidden';
+    if (showMusic) {
+      const barDraw = springStep(t - 11.35, 20, 0.85);
+      const playerGrow = springStep(t - 11.55, 16, 0.78);
+      const scaleK = lerp(1, 0.50, pullP);
+      const mw = lerp(240 * barDraw, 780, playerGrow) * scaleK;
+      const mh = lerp(12, 136, playerGrow) * scaleK;
+      const mx = (phoneW - bezel * 2) / 2 - mw / 2;
+      const my = (phoneH - bezel * 2) - mh - lerp(44, 28, pullP) - lerp(0, 48, playerGrow);
+      mBar.style.left = `${mx.toFixed(1)}px`;
+      mBar.style.top = `${my.toFixed(1)}px`;
+      mBar.style.width = `${mw.toFixed(1)}px`;
+      mBar.style.height = `${mh.toFixed(1)}px`;
+      mBar.style.borderRadius = `${(lerp(6, 36, playerGrow) * scaleK).toFixed(1)}px`;
+      mScene.style.left = `${(-mx).toFixed(1)}px`;
+      mScene.style.top = `${(-my).toFixed(1)}px`;
+      const mContent = document.getElementById('music-player-content');
+      mContent.style.opacity = playerGrow.toFixed(3);
+      mContent.style.transform = `scale(${scaleK.toFixed(3)})`;
+    }
+  }
+
+  // ---- ACT 3B: STAGE (Mac Safari Window, Long-Press Drag, Product Card) (12.8s - 18.6s) ----
+  const inStage = t >= 12.80 && t < 18.60;
+  show('layer-stage', inStage);
+
+  if (inStage) {
+    // Dynamic Island liquid flying arc -> Mac Window rolling up like a blind
+    const blob = document.getElementById('island-blob');
+    const showBlob = t >= 12.85 && t < 13.42;
+    blob.style.visibility = showBlob ? 'inherit' : 'hidden';
+    if (showBlob) {
+      const u = smoothstep(12.85, 13.40, t);
+      const bx = lerp(720, 980, u);
+      const by = lerp(175, 220, u) - Math.sin(u * Math.PI) * 140;
+      const bw = lerp(140, 755, Math.pow(u, 2));
+      const bh = lerp(42, 48, u);
+      blob.style.left = `${(bx - bw / 2).toFixed(1)}px`;
+      blob.style.top = `${(by - bh / 2).toFixed(1)}px`;
+      blob.style.width = `${bw.toFixed(1)}px`;
+      blob.style.height = `${bh.toFixed(1)}px`;
+      blob.style.borderRadius = `${(bh / 2).toFixed(1)}px`;
+    }
+
+    // Mac Window rolls down/open like a blind (Beat 27 = 13.5s)
+    const mac = document.getElementById('mac-window');
+    const showMac = t >= 13.35;
+    mac.style.visibility = showMac ? 'inherit' : 'hidden';
+    if (showMac) {
+      const blind = springStep(t - 13.38, 15, 0.84);
+      const expandMac = springStep(t - 15.40, 14, 0.85);
+      const mw = lerp(755, 1260, expandMac);
+      const mh = lerp(960 * blind, 1220, expandMac);
+      const mx = lerp(605, 90, expandMac);
+      const my = lerp(240, 110, expandMac);
+      mac.style.left = `${mx.toFixed(1)}px`;
+      mac.style.top = `${my.toFixed(1)}px`;
+      mac.style.width = `${mw.toFixed(1)}px`;
+      mac.style.height = `${mh.toFixed(1)}px`;
+      mac.style.borderRadius = '24px';
+
+      // Safari page pushes in on drag onto tab (Beat 30 = 15.0s)
+      const pushIn = springStep(t - 14.95, 16, 0.84);
+      document.getElementById('safari-page-empty').style.transform = `translateX(${(-100 * pushIn).toFixed(1)}%)`;
+      document.getElementById('safari-page-content').style.transform =
+        `translateX(${(100 * (1 - pushIn)).toFixed(1)}%) translateY(${(-590 * springStep(t - 15.95, 13, 0.88)).toFixed(1)}px)`;
+
+      // Dropped hero image (Beat 31 = 15.5s)
+      const dropped = t >= 15.45;
+      document.getElementById('dropped-hero-img').style.visibility = dropped ? 'inherit' : 'hidden';
+      document.getElementById('dropzone-hint').style.visibility = dropped ? 'hidden' : 'inherit';
+
+      // Framed Print mat & molding grow out of photo edge (Beat 33 = 16.5s)
+      const frameGrow = springStep(t - 16.45, 16, 0.82);
+      document.getElementById('product-frame-outer').style.padding = `${(18 * frameGrow).toFixed(1)}px`;
+      document.getElementById('product-mat').style.padding = `${(32 * frameGrow).toFixed(1)}px`;
+
+      // Frame color paints across (Beat 34 = 17.0s)
+      const paintP = springStep(t - 16.95, 16, 0.84);
+      document.getElementById('frame-color-paint').style.transform = `scaleX(${paintP.toFixed(4)})`;
+      document.getElementById('swatch-black').style.borderColor = t >= 16.95 ? '#0B0B0C' : 'transparent';
+      document.getElementById('swatch-walnut').style.borderColor = t < 16.95 ? '#0B0B0C' : 'transparent';
+
+      // Size option selected (Beat 35 = 17.5s)
+      const sizeSel = t >= 17.45;
+      const s24 = document.getElementById('size-24');
+      s24.style.background = sizeSel ? '#0B0B0C' : 'transparent';
+      s24.style.color = sizeSel ? '#F6F4EE' : '#0B0B0C';
+    }
+
+    // Dragged Floating Photo Card (Beats 29-31 = 14.4s - 15.45s)
+    const dragCard = document.getElementById('drag-photo-card');
+    const showDrag = t >= 14.42 && t < 15.48;
+    dragCard.style.visibility = showDrag ? 'inherit' : 'hidden';
+    if (showDrag) {
+      const lift = springStep(t - 14.42, 18, 0.8);
+      const toTab = smoothstep(14.70, 15.05, t);
+      const toDrop = smoothstep(15.05, 15.45, t);
+      const cx = lerp(325, 680, toTab) + lerp(0, 200, toDrop);
+      const cy = lerp(700, 280, toTab) + lerp(0, 400, toDrop);
+      const w = lerp(340, 260, lift) + lerp(0, 120, toDrop);
+      dragCard.style.left = `${(cx - w / 2).toFixed(1)}px`;
+      dragCard.style.top = `${(cy - w / 2).toFixed(1)}px`;
+      dragCard.style.width = `${w.toFixed(1)}px`;
+      dragCard.style.height = `${w.toFixed(1)}px`;
+      dragCard.style.borderRadius = '24px';
+    }
+
+    // Nav button flies down into "Order print" (Beat 36 = 18.0s)
+    const flyNav = document.getElementById('flying-nav-btn');
+    const showFly = t >= 17.92 && t < 18.50;
+    flyNav.style.visibility = showFly ? 'inherit' : 'hidden';
+    if (showFly) {
+      const u = springStep(t - 17.95, 16, 0.82);
+      const fx = lerp(1160, 940, u);
+      const fy = lerp(220, 980, u);
+      const fw = lerp(110, 340, u);
+      const fh = lerp(46, 62, u);
+      flyNav.style.left = `${(fx - fw / 2).toFixed(1)}px`;
+      flyNav.style.top = `${(fy - fh / 2).toFixed(1)}px`;
+      flyNav.style.width = `${fw.toFixed(1)}px`;
+      flyNav.style.height = `${fh.toFixed(1)}px`;
+      flyNav.textContent = u > 0.55 ? 'Download .dmg (3.9 MB)' : 'Get Clipture';
+    }
+  }
+
+  // ---- ACT 5: WALL (22.00s - 25.50s) ----
+  const inWall = t >= 22.00 && t < 25.50;
+  show('layer-wall', inWall);
+  if (inWall) {
+    await seekWallVideo(t - 22.00);
+    // Black contracts from full-screen into the framed print on wall at 22.00s
+    const contract = springStep(t - 22.00, 15, 0.86);
+    const wrap = document.getElementById('wall-print-wrap');
+    wrap.style.transform = `translate(-50%, -50%) scale(${lerp(2.4, 1.0, contract).toFixed(4)})`;
+  }
+
+  // ---- 6-BLADE IRIS OVERLAY (Beats 2-3 & Beats 48-49.5) ----
+  let irisOpen = -1;
+  if (t >= 1.00 && t < 1.98) {
+    // Close (1.00 -> 1.45), Snap Open (1.50 -> 1.95)
+    const closeP = springStep(t - 1.00, 20, 0.86);
+    const openP = springStep(t - 1.50, 18, 0.80);
+    irisOpen = t < 1.48 ? lerp(1100, 0, closeP) : lerp(0, 1100, openP);
+  } else if (t >= 23.95 && t < 25.02) {
+    // Open onto wall print (24.00) -> snap close (24.50)
+    const openP = springStep(t - 23.95, 18, 0.82);
+    const closeP = springStep(t - 24.48, 20, 0.86);
+    irisOpen = t < 24.45 ? lerp(0, 1100, openP) : lerp(1100, 0, closeP);
+  }
+  show('iris-svg', irisOpen >= 0);
+  if (irisOpen >= 0) {
+    const paths = buildIrisPaths(irisOpen);
+    irisBlades.forEach((b, i) => b.setAttribute('d', paths[i]));
+  }
+
+  // ---- CURSOR & PRESS RING ----
+  const cur = document.getElementById('cursor');
+  const ring = document.getElementById('press-ring');
+  const cursorWaypoints = [
+    { t: 0.40, x: 1120, y: 1080 },
+    { t: 0.95, x: 750,  y: 735  }, // click Enter pill
+    { t: 3.90, x: 780,  y: 660  }, // hover bento tile 4
+    { t: 4.95, x: 760,  y: 670  }, // click bento tile
+    { t: 7.40, x: 1200, y: 1220 }, // move aside
+    { t: 7.95, x: 590,  y: 1180 }, // click Adjust icon
+    { t: 8.45, x: 520,  y: 1180 }, // grab slider knob
+    { t: 9.40, x: 895,  y: 1180 }, // drag to Golden Hour
+    { t: 13.80, x: 380, y: 740  }, // long-press phone wallpaper
+    { t: 14.95, x: 620, y: 240  }, // drag to Safari tab
+    { t: 15.40, x: 880, y: 680  }, // drop on hero
+    { t: 16.95, x: 910, y: 775  }, // pick frame color
+    { t: 17.45, x: 960, y: 865  }, // pick size 24x24
+    { t: 18.42, x: 940, y: 980  }, // click Order print
+    { t: 21.00, x: 1560, y: 1560 }, // exit off-screen
+  ];
+  let cx = 1120, cy = 1080;
+  for (let i = 0; i < cursorWaypoints.length - 1; i++) {
+    const a = cursorWaypoints[i], b = cursorWaypoints[i + 1];
+    if (t >= a.t && t <= b.t) {
+      const u = smoothstep(a.t, b.t, t);
+      cx = lerp(a.x, b.x, u);
+      cy = lerp(a.y, b.y, u);
+      break;
+    } else if (t > b.t) {
+      cx = b.x; cy = b.y;
+    }
+  }
+  const clickTimes = [0.98, 4.98, 7.98, 16.98, 17.48, 18.45];
+  let curScale = 1;
+  for (const ct of clickTimes) {
+    if (t >= ct - 0.04 && t <= ct + 0.18) {
+      curScale = 0.80;
+    }
+  }
+  const holding = (t >= 8.45 && t <= 9.42) || (t >= 13.90 && t <= 14.42);
+  if (holding) curScale = 0.84;
+
+  cur.style.visibility = (t < 0.35 || t > 20.6) ? 'hidden' : 'visible';
+  cur.style.transform = `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) scale(${curScale.toFixed(3)})`;
+
+  // Long-press ring at 13.90s - 14.42s
+  if (t >= 13.90 && t <= 14.45) {
+    const rp = springStep(t - 13.90, 14, 0.82);
+    ring.style.visibility = 'visible';
+    ring.style.transform = `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) translate(-50%, -50%) scale(${(rp * 1.4).toFixed(3)})`;
+    ring.style.opacity = (1 - smoothstep(14.30, 14.45, t)).toFixed(3);
+  } else {
+    ring.style.visibility = 'hidden';
+  }
+};
+</script>
+</body>
+</html>

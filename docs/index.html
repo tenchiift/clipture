@@ -28,7 +28,6 @@
 
           <div class="nav-links">
             <a href="#features">Features</a>
-            <a href="#preview">Preview</a>
             <a href="#shortcuts">Shortcuts</a>
           </div>
 
@@ -87,42 +86,20 @@
             <p class="hero-note">Free &amp; open-source under the MIT License.</p>
           </div>
 
-          <div class="playground-wrap">
-            <div class="playground-stack-back">
-              <div class="app-window" aria-label="Interactive Clipture playground">
-                <div class="window-titlebar">
-                  <div class="traffic-lights" aria-hidden="true">
-                    <span class="dot dot-red"></span>
-                    <span class="dot dot-yellow"></span>
-                    <span class="dot dot-green"></span>
-                  </div>
-                  <span class="window-title">CLIPTURE</span>
-                  <span class="window-spacer"></span>
-                </div>
-
-                <div class="window-body">
-                  <div class="search-box">
-                    <span aria-hidden="true">&#8981;</span>
-                    <input
-                      id="playground-search"
-                      type="text"
-                      placeholder="Search clips, filenames, or tags..."
-                      aria-label="Search sample clips"
-                    />
-                    <span class="kbd-badge">⌘K</span>
-                  </div>
-
-                  <div class="filter-tabs" role="tablist" aria-label="Clip categories">
-                    <button type="button" class="tab-btn active" data-category="ALL">ALL</button>
-                    <button type="button" class="tab-btn" data-category="IMAGE">IMAGE</button>
-                    <button type="button" class="tab-btn" data-category="CODE">CODE</button>
-                    <button type="button" class="tab-btn" data-category="URL">URL</button>
-                    <button type="button" class="tab-btn" data-category="SECRET">SECRET</button>
-                  </div>
-
-                  <div id="clip-list" class="clip-list"></div>
-                </div>
-              </div>
+          <div class="hero-showcase">
+            <div class="showcase-stack-back">
+              <button
+                type="button"
+                id="hero-screenshot-trigger"
+                class="hero-screenshot-frame"
+                aria-label="Enlarge Clipture desktop application screenshot"
+              >
+                <img
+                  src="screenshot.png"
+                  alt="Clipture desktop application screenshot"
+                />
+                <span class="zoom-badge">Click to zoom</span>
+              </button>
             </div>
           </div>
         </div>
@@ -173,20 +150,6 @@
                 shortcut priority toggle, and instant ⌘⇧V window toggling.
               </p>
             </article>
-          </div>
-        </div>
-      </section>
-
-      <section id="preview" class="section">
-        <div class="container">
-          <div class="section-header">
-            <h2 class="section-title">Inside the app.</h2>
-            <p class="section-desc">
-              A tactile split-pane workspace designed with crisp borders, fast filtering, and zero clutter.
-            </p>
-          </div>
-          <div class="screenshot-frame">
-            <img src="screenshot.png" alt="Clipture desktop application screenshot" />
           </div>
         </div>
       </section>
@@ -271,6 +234,30 @@
         </div>
       </div>
     </footer>
+
+    <div
+      id="screenshot-lightbox"
+      class="lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Clipture screenshot preview"
+      hidden
+    >
+      <div class="lightbox-inner">
+        <button
+          type="button"
+          id="lightbox-close"
+          class="nb-press nb-btn-light lightbox-close"
+          aria-label="Close screenshot preview"
+        >
+          Close (Esc)
+        </button>
+        <img
+          src="screenshot.png"
+          alt="Clipture desktop application full screenshot"
+        />
+      </div>
+    </div>
 
     <script src="app.js"></script>
   </body>

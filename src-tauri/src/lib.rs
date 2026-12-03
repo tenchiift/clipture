@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod macos_panel;
+
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -616,6 +619,30 @@ fn position_popup_near_cursor<R: Runtime>(app: &AppHandle<R>, win: &tauri::Webvi
 }
 
 fn toggle_drawer_window<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    {
+        let app_handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(win) = app_handle.get_webview_window("drawer") {
+                let visible = win.is_visible().unwrap_or(false);
+                if visible {
+                    let _ = app_handle.emit_to("drawer", "drawer:close", ());
+                } else {
+                    if let Some(main_win) = app_handle.get_webview_window("main") {
+                        if !main_win.is_focused().unwrap_or(false) {
+                            let _ = main_win.hide();
+                        }
+                    }
+                    position_popup_near_cursor(&app_handle, &win);
+                    macos_panel::show_drawer_panel(&win);
+                    let _ = app_handle.emit_to("drawer", "drawer:open", ());
+                }
+            }
+        });
+        return;
+    }
+
+    #[cfg(not(target_os = "macos"))]
     if let Some(win) = app.get_webview_window("drawer") {
         let visible = win.is_visible().unwrap_or(false);
         if visible {
@@ -983,6 +1010,18 @@ fn clips_save<R: Runtime>(app: AppHandle<R>, clips_json: String) -> Result<(), S
 
 #[tauri::command]
 fn drawer_hide<R: Runtime>(app: AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    {
+        let app_handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(win) = app_handle.get_webview_window("drawer") {
+                macos_panel::hide_drawer_panel(&win);
+            }
+        });
+        return;
+    }
+
+    #[cfg(not(target_os = "macos"))]
     if let Some(win) = app.get_webview_window("drawer") {
         let _ = win.hide();
     }
@@ -1289,6 +1328,8 @@ pub fn run() {
             .visible(false)
             .build()
             {
+                #[cfg(target_os = "macos")]
+                macos_panel::configure_drawer_panel(&drawer_win);
                 position_popup_near_cursor(&handle, &drawer_win);
             }
 

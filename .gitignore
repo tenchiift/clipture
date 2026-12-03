@@ -13,6 +13,11 @@ dist-ssr
 release
 src-tauri/target
 src-tauri/gen/schemas
+
+
+video
+security
+
 *.local
 
 # Agent skills & local tooling
@@ -34,3 +39,4 @@ antislop.md
 # Local recovery & media backups
 clips-media/
 clipture-backup-*.json
+downloaded/

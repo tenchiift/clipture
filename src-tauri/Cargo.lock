@@ -389,12 +389,14 @@ dependencies = [
 
 [[package]]
 name = "clipture"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
  "hex",
  "image",
+ "objc2",
+ "objc2-app-kit",
  "serde",
  "serde_json",
  "sha2 0.10.9",

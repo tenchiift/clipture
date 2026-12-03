@@ -1,6 +1,8 @@
 import {
   Check,
+  ChevronDown,
   File as FileIcon,
+  Folder,
   KeyRound,
   Pin,
   Search,
@@ -10,9 +12,32 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import appIcon from '../assets/icon.png';
 import { getMiniDragIcon, MINI_DRAG_ICON_DATA_URL } from '../lib/drag-icon';
 import { maskNonApiSecretText } from '../lib/privacy-guard';
-import type { ClipItem } from '../types/clip';
+import type { BuiltinClipCategory, ClipItem } from '../types/clip';
 
 const CUSTOM_CATEGORIES_KEY = 'ai-clipper:custom-categories:v1';
+const HIDDEN_BUILTINS_KEY = 'ai-clipper:hidden-builtins:v1';
+const CATEGORY_ORDER_KEY = 'ai-clipper:category-order:v1';
+const DRAWER_FOLDERS_KEY = 'ai-clipper:drawer-folders:v1';
+
+const BUILTIN_CATEGORIES: BuiltinClipCategory[] = [
+  'image',
+  'file',
+  'code',
+  'error',
+  'url',
+  'secret',
+  'note',
+];
+
+const BUILTIN_LABELS: Record<BuiltinClipCategory, string> = {
+  code: 'Code',
+  url: 'URL',
+  error: 'Error Log',
+  secret: 'Secret',
+  image: 'Image',
+  file: 'File',
+  note: 'Note',
+};
 
 interface StoredCustomCategory {
   id: string;
@@ -26,6 +51,43 @@ function loadCustomCategories(): StoredCustomCategory[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed) ? (parsed as StoredCustomCategory[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadHiddenBuiltins(): BuiltinClipCategory[] {
+  try {
+    const raw = localStorage.getItem(HIDDEN_BUILTINS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as BuiltinClipCategory[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadCategoryOrder(): string[] {
+  try {
+    const raw = localStorage.getItem(CATEGORY_ORDER_KEY);
+    if (!raw) return [...BUILTIN_CATEGORIES];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? (parsed as string[])
+      : [...BUILTIN_CATEGORIES];
+  } catch {
+    return [...BUILTIN_CATEGORIES];
+  }
+}
+
+function loadSelectedFolders(): string[] {
+  try {
+    const raw = localStorage.getItem(DRAWER_FOLDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string')
+      : [];
   } catch {
     return [];
   }
@@ -59,6 +121,16 @@ export function QuickDrawer() {
   const [customCategories, setCustomCategories] = useState<
     StoredCustomCategory[]
   >(() => loadCustomCategories());
+  const [hiddenBuiltins, setHiddenBuiltins] = useState<BuiltinClipCategory[]>(
+    () => loadHiddenBuiltins(),
+  );
+  const [categoryOrder, setCategoryOrder] = useState<string[]>(() =>
+    loadCategoryOrder(),
+  );
+  const [selectedFolders, setSelectedFolders] = useState<string[]>(() =>
+    loadSelectedFolders(),
+  );
+  const [folderMenuOpen, setFolderMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -69,11 +141,26 @@ export function QuickDrawer() {
 
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const folderMenuRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
   const isClosingRef = useRef(false);
 
+  const refreshFoldersFromStorage = useCallback(() => {
+    const custom = loadCustomCategories();
+    const hidden = loadHiddenBuiltins();
+    const order = loadCategoryOrder();
+    setCustomCategories(custom);
+    setHiddenBuiltins(hidden);
+    setCategoryOrder(order);
+    const validIds = new Set<string>([
+      ...BUILTIN_CATEGORIES.filter((id) => !hidden.includes(id)),
+      ...custom.map((c) => c.id),
+    ]);
+    setSelectedFolders((prev) => prev.filter((id) => validIds.has(id)));
+  }, []);
+
   const refreshClips = useCallback(async () => {
-    setCustomCategories(loadCustomCategories());
+    refreshFoldersFromStorage();
     if (!window.electronAPI?.loadClips) return;
     try {
       const raw = await window.electronAPI.loadClips();
@@ -81,7 +168,7 @@ export function QuickDrawer() {
     } catch {
       // Ignore read errors
     }
-  }, []);
+  }, [refreshFoldersFromStorage]);
 
   const slideOutAndHide = useCallback(() => {
     if (isClosingRef.current) return;
@@ -109,7 +196,8 @@ export function QuickDrawer() {
       setSelectedIndex(0);
       setCopiedId(null);
       setIsClosing(false);
-      setCustomCategories(loadCustomCategories());
+      setFolderMenuOpen(false);
+      refreshFoldersFromStorage();
       const panel = panelRef.current;
       if (panel) {
         panel.classList.remove('drawer-morph-in', 'drawer-morph-out');
@@ -151,7 +239,29 @@ export function QuickDrawer() {
       unsubUpdated?.();
       unsubShortcuts?.();
     };
-  }, [refreshClips, slideOutAndHide]);
+  }, [refreshClips, refreshFoldersFromStorage, slideOutAndHide]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAWER_FOLDERS_KEY, JSON.stringify(selectedFolders));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [selectedFolders]);
+
+  useEffect(() => {
+    if (!folderMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (
+        folderMenuRef.current &&
+        !folderMenuRef.current.contains(e.target as Node)
+      ) {
+        setFolderMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    return () => window.removeEventListener('mousedown', onMouseDown);
+  }, [folderMenuOpen]);
 
   const isSecret = useCallback(
     (clip: ClipItem) => {
@@ -164,16 +274,58 @@ export function QuickDrawer() {
 
   const getCategoryLabel = useCallback(
     (cat: string) => {
+      if (cat in BUILTIN_LABELS) {
+        return BUILTIN_LABELS[cat as BuiltinClipCategory];
+      }
       const custom = customCategories.find((c) => c.id === cat);
       return custom ? custom.label : cat;
     },
     [customCategories],
   );
 
+  const availableFolders = useMemo(() => {
+    const visibleBuiltins = BUILTIN_CATEGORIES.filter(
+      (id) => !hiddenBuiltins.includes(id),
+    );
+    const activeSet = new Set<string>([
+      ...visibleBuiltins,
+      ...customCategories.map((c) => c.id),
+    ]);
+    const ordered = categoryOrder.filter((id) => activeSet.has(id));
+    for (const id of activeSet) {
+      if (!ordered.includes(id)) ordered.push(id);
+    }
+    return ordered.map((id) => ({ id, label: getCategoryLabel(id) }));
+  }, [hiddenBuiltins, customCategories, categoryOrder, getCategoryLabel]);
+
+  const activeFolderSet = useMemo(
+    () => new Set(selectedFolders),
+    [selectedFolders],
+  );
+
+  const folderButtonLabel = useMemo(() => {
+    if (selectedFolders.length === 0) return 'All Folders';
+    if (selectedFolders.length === 1) {
+      return getCategoryLabel(selectedFolders[0]);
+    }
+    return `${selectedFolders.length} Folders`;
+  }, [selectedFolders, getCategoryLabel]);
+
+  const folderButtonTitle = useMemo(() => {
+    if (selectedFolders.length === 0) return 'Showing all folders';
+    return selectedFolders.map(getCategoryLabel).join(', ');
+  }, [selectedFolders, getCategoryLabel]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = clips
       .filter((clip) => {
+        if (
+          activeFolderSet.size > 0 &&
+          !activeFolderSet.has(clip.category)
+        ) {
+          return false;
+        }
         if (!q) return true;
         const secret = isSecret(clip);
         const hay = secret
@@ -183,7 +335,7 @@ export function QuickDrawer() {
       })
       .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
     return q ? list : list.slice(0, 50);
-  }, [clips, query, isSecret]);
+  }, [clips, query, activeFolderSet, isSecret]);
 
   const handlePickClip = useCallback(
     async (clip: ClipItem) => {
@@ -287,6 +439,10 @@ export function QuickDrawer() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (folderMenuOpen) {
+          setFolderMenuOpen(false);
+          return;
+        }
         slideOutAndHide();
         return;
       }
@@ -305,9 +461,7 @@ export function QuickDrawer() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [filtered, selectedIndex, handlePickClip, slideOutAndHide]);
-
-
+  }, [filtered, selectedIndex, folderMenuOpen, handlePickClip, slideOutAndHide]);
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-transparent p-2">
@@ -318,25 +472,124 @@ export function QuickDrawer() {
         }`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b-2 border-[#2C3038] bg-[#EAE6DC] px-2.5 py-2">
-          <div className="flex items-center gap-1.5">
-            <img
-              src={appIcon}
-              alt="Clipture"
-              className="h-5 w-5 object-contain"
-            />
-            <span className="text-[11px] font-bold uppercase tracking-tight">
-              Quick Clips
-            </span>
-            <kbd className="border-2 border-[#2C3038] bg-[#F3E8B8] px-1.5 py-0.5 text-[10px] font-bold">
-              {drawerShortcutLabel}
-            </kbd>
+        <div className="relative flex items-center gap-1.5 border-b-2 border-[#2C3038] bg-[#EAE6DC] px-2.5 py-2">
+          <img
+            src={appIcon}
+            alt="Clipture"
+            className="h-5 w-5 shrink-0 object-contain"
+          />
+          <span className="shrink-0 text-[11px] font-bold uppercase tracking-tight">
+            Quick Clips
+          </span>
+          <kbd className="shrink-0 border-2 border-[#2C3038] bg-[#F3E8B8] px-1.5 py-0.5 text-[10px] font-bold">
+            {drawerShortcutLabel}
+          </kbd>
+
+          {/* Custom Folder Selector (fills space up to X button) */}
+          <div ref={folderMenuRef} className="relative min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setFolderMenuOpen((v) => !v)}
+              aria-expanded={folderMenuOpen}
+              aria-label="Select Clipture folders"
+              title={folderButtonTitle}
+              className={`nb-press flex w-full items-center justify-between gap-1 px-1.5 py-0.5 text-[10px] uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] ${
+                selectedFolders.length > 0
+                  ? 'bg-[#CBDDF0] hover:bg-[#F3E8B8]'
+                  : 'bg-[#FCFBF8] hover:bg-[#F3E8B8]'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-1">
+                <Folder className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{folderButtonLabel}</span>
+              </span>
+              <ChevronDown
+                className={`h-3 w-3 shrink-0 transition-transform ${
+                  folderMenuOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {folderMenuOpen && (
+              <div className="absolute right-0 top-full z-30 mt-1.5 max-h-60 w-48 overflow-y-auto border-2 border-[#2C3038] bg-[#FCFBF8] p-1.5 shadow-[4px_4px_0_#2C3038]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFolders([]);
+                    setSelectedIndex(0);
+                    setFolderMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between border-2 border-[#2C3038] px-2 py-1 text-left text-[10px] font-bold uppercase ${
+                    selectedFolders.length === 0
+                      ? 'bg-[#1E293B] text-[#FCFBF8]'
+                      : 'bg-[#F5F3EE] text-[#1E293B] hover:bg-[#F3E8B8]'
+                  }`}
+                >
+                  <span>All Folders</span>
+                  {selectedFolders.length === 0 && (
+                    <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  )}
+                </button>
+
+                <div className="mt-1 flex flex-col gap-1">
+                  {availableFolders.map((folder) => {
+                    const isChecked = activeFolderSet.has(folder.id);
+                    return (
+                      <div
+                        key={folder.id}
+                        className={`flex items-center gap-1 border-2 border-[#2C3038] ${
+                          isChecked
+                            ? 'bg-[#CBDDF0]'
+                            : 'bg-[#FCFBF8] hover:bg-[#EAE6DC]/70'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedFolders([folder.id]);
+                            setSelectedIndex(0);
+                            setFolderMenuOpen(false);
+                          }}
+                          className="min-w-0 flex-1 truncate px-2 py-1 text-left text-[10px] font-bold uppercase text-[#1E293B]"
+                        >
+                          {folder.label}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedFolders((prev) =>
+                              prev.includes(folder.id)
+                                ? prev.filter((id) => id !== folder.id)
+                                : [...prev, folder.id],
+                            );
+                            setSelectedIndex(0);
+                          }}
+                          aria-label={`Toggle ${folder.label}`}
+                          aria-pressed={isChecked}
+                          title="Toggle multi-folder selection"
+                          className={`mr-1 flex h-4 w-4 shrink-0 items-center justify-center border border-[#2C3038] ${
+                            isChecked
+                              ? 'bg-[#1E293B] text-[#FCFBF8]'
+                              : 'bg-[#FCFBF8] text-transparent hover:bg-[#F3E8B8]'
+                          }`}
+                        >
+                          <Check className="h-2.5 w-2.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
+
           <button
             type="button"
             onClick={slideOutAndHide}
             aria-label="Close quick drawer"
-            className="nb-press bg-[#FCFBF8] p-1 text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#F4C7C3]"
+            className="nb-press shrink-0 bg-[#FCFBF8] p-1 text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#F4C7C3]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
