@@ -1613,6 +1613,8 @@ export function App() {
         exportedAt: new Date().toISOString(),
         clips: sanitizedClips,
         customCategories,
+        categoryOrder,
+        hiddenBuiltins,
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], {
         type: 'application/json',
@@ -1634,7 +1636,7 @@ export function App() {
           : `Backed up ${clipsToExport.length} clips (${textCount} text, ${mediaCount} media)`,
       );
     },
-    [customCategories, showActionToast],
+    [customCategories, categoryOrder, hiddenBuiltins, showActionToast],
   );
 
   const handleBackupClips = useCallback(() => {
@@ -1726,57 +1728,176 @@ export function App() {
           return;
         }
 
-        if (
+        const allowedBadges = new Set([
+          ...CUSTOM_BADGE_PALETTE,
+          ...Object.values(CATEGORY_META).map((m) => m.badgeClass),
+        ]);
+        const builtinSet = new Set<string>(BUILTIN_CATEGORIES);
+
+        const rawCats =
           parsed &&
           typeof parsed === 'object' &&
           'customCategories' in parsed &&
           Array.isArray(
             (parsed as { customCategories: unknown }).customCategories,
           )
-        ) {
-          const allowedBadges = new Set([
-            ...CUSTOM_BADGE_PALETTE,
-            ...Object.values(CATEGORY_META).map((m) => m.badgeClass),
-          ]);
-          const importedCats = (
-            parsed as { customCategories: CustomCategory[] }
-          ).customCategories
-            .filter(
-              (c) =>
+            ? (parsed as { customCategories: unknown[] }).customCategories
+            : [];
+
+        const importedCats: CustomCategory[] = rawCats
+          .filter(
+            (c): c is Partial<CustomCategory> & { id: string; label: string } =>
+              Boolean(
                 c &&
-                typeof c.id === 'string' &&
-                typeof c.label === 'string' &&
-                typeof c.badgeClass === 'string',
-            )
-            .map((c) => ({
-              ...c,
-              badgeClass: allowedBadges.has(c.badgeClass)
-                ? c.badgeClass
-                : CUSTOM_BADGE_PALETTE[0],
-            }));
-          if (importedCats.length > 0) {
-            setCustomCategories((prev) => {
-              const existingIds = new Set(prev.map((c) => c.id));
-              const newCats = importedCats.filter(
-                (c) => !existingIds.has(c.id),
-              );
-              return newCats.length > 0 ? [...prev, ...newCats] : prev;
-            });
-            setCategoryOrder((prev) => {
-              const merged = [...prev];
-              for (const c of importedCats) {
-                if (!merged.includes(c.id)) merged.push(c.id);
-              }
-              return merged;
+                  typeof c === 'object' &&
+                  typeof (c as CustomCategory).id === 'string' &&
+                  typeof (c as CustomCategory).label === 'string',
+              ),
+          )
+          .map((c, idx) => {
+            const baseType =
+              c.baseType && builtinSet.has(c.baseType)
+                ? c.baseType
+                : undefined;
+            const fallbackBadge = baseType
+              ? CATEGORY_META[baseType].badgeClass
+              : CUSTOM_BADGE_PALETTE[idx % CUSTOM_BADGE_PALETTE.length];
+            return {
+              id: c.id,
+              label: c.label,
+              baseType,
+              badgeClass:
+                typeof c.badgeClass === 'string' && allowedBadges.has(c.badgeClass)
+                  ? c.badgeClass
+                  : fallbackBadge,
+            };
+          });
+
+        // Also recover any custom folder IDs referenced by clips even if customCategories was absent
+        const knownCatIds = new Set<string>([
+          ...BUILTIN_CATEGORIES,
+          ...importedCats.map((c) => c.id),
+        ]);
+        const recoveredCats: CustomCategory[] = [];
+        for (const item of validItems) {
+          if (!knownCatIds.has(item.category)) {
+            knownCatIds.add(item.category);
+            const match = item.category.match(/^custom-(.+)-[a-z0-9]{4}$/i);
+            const rawLabel = match
+              ? match[1].replace(/-/g, ' ')
+              : item.category;
+            const label = rawLabel.replace(/\b\w/g, (ch) => ch.toUpperCase());
+            recoveredCats.push({
+              id: item.category,
+              label,
+              baseType: 'note',
+              badgeClass:
+                CUSTOM_BADGE_PALETTE[
+                  (importedCats.length + recoveredCats.length) %
+                    CUSTOM_BADGE_PALETTE.length
+                ],
             });
           }
         }
+        const allRestoredCats = [...importedCats, ...recoveredCats];
+
+        let restoredCatCount = 0;
+        if (allRestoredCats.length > 0) {
+          setCustomCategories((prev) => {
+            const byId = new Map(prev.map((c) => [c.id, c]));
+            for (const c of allRestoredCats) {
+              if (!byId.has(c.id)) {
+                restoredCatCount += 1;
+              }
+              byId.set(c.id, c);
+            }
+            const nextCats = Array.from(byId.values());
+            try {
+              localStorage.setItem(
+                CUSTOM_CATEGORIES_KEY,
+                JSON.stringify(nextCats),
+              );
+            } catch {
+              // Ignore storage errors
+            }
+            return nextCats;
+          });
+        }
+
+        // Unhide any builtin folders used by restored clips (or restore hiddenBuiltins from backup)
+        const usedBuiltins = new Set(
+          validItems
+            .map((c) => c.category)
+            .filter((cat): cat is BuiltinClipCategory => builtinSet.has(cat)),
+        );
+        const backupHidden =
+          parsed &&
+          typeof parsed === 'object' &&
+          'hiddenBuiltins' in parsed &&
+          Array.isArray((parsed as { hiddenBuiltins: unknown }).hiddenBuiltins)
+            ? (parsed as { hiddenBuiltins: unknown[] }).hiddenBuiltins.filter(
+                (id): id is BuiltinClipCategory =>
+                  typeof id === 'string' &&
+                  builtinSet.has(id) &&
+                  !usedBuiltins.has(id as BuiltinClipCategory),
+              )
+            : null;
+        setHiddenBuiltins((prev) => {
+          const nextHidden = backupHidden
+            ? backupHidden
+            : prev.filter((id) => !usedBuiltins.has(id));
+          try {
+            localStorage.setItem(
+              HIDDEN_BUILTINS_KEY,
+              JSON.stringify(nextHidden),
+            );
+          } catch {
+            // Ignore storage errors
+          }
+          return nextHidden;
+        });
+
+        const backupOrder =
+          parsed &&
+          typeof parsed === 'object' &&
+          'categoryOrder' in parsed &&
+          Array.isArray((parsed as { categoryOrder: unknown }).categoryOrder)
+            ? (parsed as { categoryOrder: unknown[] }).categoryOrder.filter(
+                (id): id is string => typeof id === 'string',
+              )
+            : [];
+        setCategoryOrder((prev) => {
+          const mergedOrder = [...backupOrder];
+          for (const id of prev) {
+            if (!mergedOrder.includes(id)) mergedOrder.push(id);
+          }
+          for (const c of allRestoredCats) {
+            if (!mergedOrder.includes(c.id)) mergedOrder.push(c.id);
+          }
+          for (const b of usedBuiltins) {
+            if (!mergedOrder.includes(b)) mergedOrder.push(b);
+          }
+          try {
+            localStorage.setItem(
+              CATEGORY_ORDER_KEY,
+              JSON.stringify(mergedOrder),
+            );
+          } catch {
+            // Ignore storage errors
+          }
+          return mergedOrder;
+        });
 
         const currentClips = latestClipsRef.current;
         const existingIds = new Set(currentClips.map((c) => c.id));
+        const restoredById = new Map(validItems.map((c) => [c.id, c]));
+        const updatedExisting = currentClips.map((c) => {
+          const backupClip = restoredById.get(c.id);
+          return backupClip ? { ...c, category: backupClip.category, title: backupClip.title ?? c.title, pinned: backupClip.pinned ?? c.pinned } : c;
+        });
         const newOnes = validItems.filter((c) => !existingIds.has(c.id));
         const addedCount = newOnes.length;
-        const merged = [...newOnes, ...currentClips].sort(
+        const merged = [...newOnes, ...updatedExisting].sort(
           (a, b) =>
             new Date(b.createdAt).getTime() -
             new Date(a.createdAt).getTime(),
@@ -1796,10 +1917,14 @@ export function App() {
           setSelectedId((prev) => prev ?? validItems[0].id);
         }
 
+        const folderSuffix =
+          allRestoredCats.length > 0
+            ? ` · ${restoredCatCount > 0 ? restoredCatCount : allRestoredCats.length} folder${allRestoredCats.length === 1 ? '' : 's'}`
+            : '';
         showActionToast(
           addedCount > 0
-            ? `Restored ${addedCount} clip${addedCount === 1 ? '' : 's'} (${totalCount} total)`
-            : `All ${validItems.length} clips already present`,
+            ? `Restored ${addedCount} clip${addedCount === 1 ? '' : 's'}${folderSuffix} (${totalCount} total)`
+            : `Restored ${validItems.length} clip${validItems.length === 1 ? '' : 's'}${folderSuffix}`,
         );
       } catch {
         showActionToast('Could not read backup JSON');

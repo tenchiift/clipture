@@ -43,7 +43,7 @@
   },
   "plugins": {
   "updater": {
-    "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ0MDYzNDA0RUEwMUEzOEQKUldTTm93SHFCRFFHMURsRWZ5YUovWk14UWllbzUrMW1jeGt2R3JWbjNXQittYjR5NW1ROUR6S2",
+    "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ0MDYzNDA0RUEwMUEzOEQKUldTTm93SHFCRFFHMURsRWZ5YUovWk14UWllbzUrMW1jeGt2R3JWbjNXQittYjR5NW1ROUR6S2UK",
     "endpoints": [
       "https://github.com/tenchiift/clipture/releases/latest/download/latest.json"
     ],
