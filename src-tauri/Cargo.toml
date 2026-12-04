@@ -1,6 +1,6 @@
 [package]
 name = "clipture"
-version = "0.3.1"
+version = "0.3.2"
 description = "100% local-first smart clipboard manager"
 authors = ["tenchii"]
 edition = "2021"
