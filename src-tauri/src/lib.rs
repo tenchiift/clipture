@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -104,6 +104,7 @@ struct AppState {
     is_quitting: AtomicBool,
     prioritize_shortcuts: AtomicBool,
     auto_launch: AtomicBool,
+    last_drawer_open_ms: AtomicU64,
 }
 
 impl Default for AppState {
@@ -117,6 +118,7 @@ impl Default for AppState {
             is_quitting: AtomicBool::new(false),
             prioritize_shortcuts: AtomicBool::new(true),
             auto_launch: AtomicBool::new(true),
+            last_drawer_open_ms: AtomicU64::new(0),
         }
     }
 }
@@ -549,9 +551,29 @@ fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
         let focused = win.is_focused().unwrap_or(false);
         if visible && focused {
             let _ = win.hide();
+            #[cfg(target_os = "macos")]
+            {
+                let _ = app.run_on_main_thread(|| {
+                    macos_panel::set_activation_policy_accessory();
+                });
+            }
         } else {
-            let _ = win.show();
-            let _ = win.set_focus();
+            #[cfg(target_os = "macos")]
+            {
+                let app_handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    macos_panel::set_activation_policy_regular();
+                    if let Some(w) = app_handle.get_webview_window("main") {
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                });
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
         }
     }
 }
@@ -624,15 +646,22 @@ fn toggle_drawer_window<R: Runtime>(app: &AppHandle<R>) {
         let app_handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(win) = app_handle.get_webview_window("drawer") {
-                let visible = win.is_visible().unwrap_or(false);
+                let visible = macos_panel::is_drawer_visible(&win);
                 if visible {
                     let _ = app_handle.emit_to("drawer", "drawer:close", ());
                 } else {
                     if let Some(main_win) = app_handle.get_webview_window("main") {
-                        if !main_win.is_focused().unwrap_or(false) {
+                        if main_win.is_visible().unwrap_or(false)
+                            && !main_win.is_focused().unwrap_or(false)
+                        {
                             let _ = main_win.hide();
                         }
                     }
+                    macos_panel::set_activation_policy_accessory();
+                    app_handle
+                        .state::<AppState>()
+                        .last_drawer_open_ms
+                        .store(now_ms() as u64, Ordering::SeqCst);
                     position_popup_near_cursor(&app_handle, &win);
                     macos_panel::show_drawer_panel(&win);
                     let _ = app_handle.emit_to("drawer", "drawer:open", ());
@@ -649,10 +678,15 @@ fn toggle_drawer_window<R: Runtime>(app: &AppHandle<R>) {
             let _ = app.emit_to("drawer", "drawer:close", ());
         } else {
             if let Some(main_win) = app.get_webview_window("main") {
-                if !main_win.is_focused().unwrap_or(false) {
+                if main_win.is_visible().unwrap_or(false)
+                    && !main_win.is_focused().unwrap_or(false)
+                {
                     let _ = main_win.hide();
                 }
             }
+            app.state::<AppState>()
+                .last_drawer_open_ms
+                .store(now_ms() as u64, Ordering::SeqCst);
             position_popup_near_cursor(app, &win);
             let _ = win.show();
             let _ = win.set_focus();
@@ -965,47 +999,155 @@ fn app_get_platform() -> &'static str {
 }
 
 #[tauri::command]
-fn clips_load<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
-    let state = app.state::<AppState>();
-    let _guard = state.clips_io.lock().unwrap_or_else(|e| e.into_inner());
-    let path = clips_path(&app);
-    if !path.exists() {
-        return Ok(None);
-    }
-    let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    if raw.trim().is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(raw))
+async fn clips_load<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+        let state = app_handle.state::<AppState>();
+        let _guard = state.clips_io.lock().unwrap_or_else(|e| e.into_inner());
+        let path = clips_path(&app_handle);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        if raw.trim().is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(raw))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 const MAX_CLIPS_JSON_BYTES: usize = 128 * 1024 * 1024;
 
 #[tauri::command]
-fn clips_save<R: Runtime>(app: AppHandle<R>, clips_json: String) -> Result<(), String> {
+async fn clips_save<R: Runtime>(app: AppHandle<R>, clips_json: String) -> Result<(), String> {
     if clips_json.len() > MAX_CLIPS_JSON_BYTES {
         return Err("Clips payload exceeds 128 MB limit".to_string());
     }
-    let parsed: serde_json::Value = serde_json::from_str(&clips_json)
-        .map_err(|e| format!("Invalid clips JSON: {}", e))?;
-    if !parsed.is_array() {
+    let trimmed = clips_json.trim();
+    if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
         return Err("Clips JSON must be an array".to_string());
     }
-    let state = app.state::<AppState>();
-    let _guard = state.clips_io.lock().unwrap_or_else(|e| e.into_inner());
-    let target = clips_path(&app);
-    let tmp = app_data_dir(&app).join("clips.json.tmp");
-    {
-        let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
-        file.write_all(clips_json.as_bytes())
-            .map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let state = app_handle.state::<AppState>();
+        let _guard = state.clips_io.lock().unwrap_or_else(|e| e.into_inner());
+        let target = clips_path(&app_handle);
+        let tmp = app_data_dir(&app_handle).join("clips.json.tmp");
+        {
+            let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+            file.write_all(clips_json.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        set_restrictive_permissions(&tmp, false);
+        fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+        set_restrictive_permissions(&target, false);
+        let _ = app_handle.emit("clips:updated", ());
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClipPatchPayload {
+    ids: Vec<String>,
+    category: Option<String>,
+    pinned: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
+    title: Option<Option<String>>,
+    deleted: Option<bool>,
+}
+
+fn deserialize_optional_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?))
+}
+
+#[tauri::command]
+async fn clips_patch<R: Runtime>(app: AppHandle<R>, patch: ClipPatchPayload) -> Result<(), String> {
+    if patch.ids.is_empty() {
+        return Ok(());
     }
-    set_restrictive_permissions(&tmp, false);
-    fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
-    set_restrictive_permissions(&target, false);
-    let _ = app.emit("clips:updated", ());
-    Ok(())
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let state = app_handle.state::<AppState>();
+        let _guard = state.clips_io.lock().unwrap_or_else(|e| e.into_inner());
+        let target = clips_path(&app_handle);
+        if !target.exists() {
+            return Ok(());
+        }
+        let raw = fs::read_to_string(&target).map_err(|e| e.to_string())?;
+        if raw.trim().is_empty() {
+            return Ok(());
+        }
+        let mut items: Vec<serde_json::Value> =
+            serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let id_set: std::collections::HashSet<&str> =
+            patch.ids.iter().map(String::as_str).collect();
+
+        if patch.deleted.unwrap_or(false) {
+            items.retain(|item| {
+                item.get("id")
+                    .and_then(|v| v.as_str())
+                    .map(|id| !id_set.contains(id))
+                    .unwrap_or(true)
+            });
+        } else {
+            for item in &mut items {
+                let Some(id) = item.get("id").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                if !id_set.contains(id) {
+                    continue;
+                }
+                if let Some(obj) = item.as_object_mut() {
+                    if let Some(ref cat) = patch.category {
+                        obj.insert(
+                            "category".to_string(),
+                            serde_json::Value::String(cat.clone()),
+                        );
+                    }
+                    if let Some(pin) = patch.pinned {
+                        obj.insert("pinned".to_string(), serde_json::Value::Bool(pin));
+                    }
+                    if let Some(ref maybe_title) = patch.title {
+                        match maybe_title {
+                            Some(t) if !t.is_empty() => {
+                                obj.insert(
+                                    "title".to_string(),
+                                    serde_json::Value::String(t.clone()),
+                                );
+                            }
+                            _ => {
+                                obj.remove("title");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let updated = serde_json::to_string(&items).map_err(|e| e.to_string())?;
+        let tmp = app_data_dir(&app_handle).join("clips.json.tmp");
+        {
+            let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+            file.write_all(updated.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        set_restrictive_permissions(&tmp, false);
+        fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+        set_restrictive_permissions(&target, false);
+        let _ = app_handle.emit("clips:updated", ());
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1108,6 +1250,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_drag::init())
+        .plugin(tauri_plugin_process::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
@@ -1141,6 +1284,12 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
+            #[cfg(desktop)]
+            {
+                if let Err(err) = app.handle().plugin(tauri_plugin_updater::Builder::new().build()) {
+                    eprintln!("[Clipture] Updater plugin not initialized: {err}");
+                }
+            }
             let handle = app.handle().clone();
             let settings = read_settings(&handle);
             let auto_launch = settings.open_at_login.unwrap_or(true);
@@ -1183,6 +1332,8 @@ pub fn run() {
                 MenuItem::with_id(app, "custom_shortcuts", "Custom Shortcuts...", true, None::<&str>)?;
             let import_item =
                 MenuItem::with_id(app, "import", "Import Clipboard Now", true, None::<&str>)?;
+            let check_updates_item =
+                MenuItem::with_id(app, "check_updates", "Check for Updates...", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let auto_launch_item =
                 CheckMenuItem::with_id(app, "auto_launch", "Launch at Login", true, auto_launch, None::<&str>)?;
@@ -1216,6 +1367,7 @@ pub fn run() {
                         &drawer_item,
                         &custom_shortcuts_item,
                         &import_item,
+                        &check_updates_item,
                         &sep1,
                         &auto_launch_item,
                         prio,
@@ -1231,6 +1383,7 @@ pub fn run() {
                         &drawer_item,
                         &custom_shortcuts_item,
                         &import_item,
+                        &check_updates_item,
                         &sep1,
                         &auto_launch_item,
                         &sep2,
@@ -1257,11 +1410,22 @@ pub fn run() {
                     "toggle" => toggle_main_window(app),
                     "drawer" => toggle_drawer_window(app),
                     "custom_shortcuts" => {
+                        #[cfg(target_os = "macos")]
+                        macos_panel::set_activation_policy_regular();
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win.show();
                             let _ = win.set_focus();
                         }
                         let _ = app.emit_to("main", "shortcuts:open-settings", ());
+                    }
+                    "check_updates" => {
+                        #[cfg(target_os = "macos")]
+                        macos_panel::set_activation_policy_regular();
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                        let _ = app.emit_to("main", "updater:open-check", ());
                     }
                     "import" => poll_clipboard_once(app, true),
                     "auto_launch" => {
@@ -1351,7 +1515,13 @@ pub fn run() {
             if window.label() == "drawer" {
                 match event {
                     WindowEvent::Focused(false) => {
-                        let _ = app.emit_to("drawer", "drawer:close", ());
+                        let opened_at = app
+                            .state::<AppState>()
+                            .last_drawer_open_ms
+                            .load(Ordering::SeqCst) as u128;
+                        if now_ms().saturating_sub(opened_at) >= 350 {
+                            let _ = app.emit_to("drawer", "drawer:close", ());
+                        }
                     }
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
@@ -1371,6 +1541,8 @@ pub fn run() {
                         api.prevent_close();
                         unregister_focused_shortcuts(app);
                         let _ = window.hide();
+                        #[cfg(target_os = "macos")]
+                        macos_panel::set_activation_policy_accessory();
                     }
                 }
                 _ => {}
@@ -1391,6 +1563,7 @@ pub fn run() {
             app_get_platform,
             clips_load,
             clips_save,
+            clips_patch,
             drawer_hide,
             app_get_shortcuts,
             app_set_shortcuts,

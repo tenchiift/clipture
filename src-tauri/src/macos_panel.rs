@@ -1,7 +1,8 @@
 use objc2::runtime::{AnyClass, AnyObject, Bool};
-use objc2::{define_class, ClassType, MainThreadOnly};
+use objc2::{define_class, ClassType, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSMainMenuWindowLevel, NSPanel, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSPanel, NSPopUpMenuWindowLevel, NSWindow,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use tauri::{Runtime, WebviewWindow};
 
@@ -50,7 +51,48 @@ fn apply_panel_flags(ns_win_ptr: *mut std::ffi::c_void) {
         window.setHidesOnDeactivate(false);
         window.setCanHide(false);
         window.setCollectionBehavior(fullscreen_collection_behavior());
-        window.setLevel(NSMainMenuWindowLevel + 1);
+        // Sit above fullscreen apps, fullscreen toolbars, and menu bars.
+        window.setLevel(NSPopUpMenuWindowLevel + 1);
+    }
+}
+
+/// Switches NSApplication activation policy to Accessory so the floating panel
+/// can appear over native macOS Fullscreen Spaces without triggering a Space switch.
+/// Must be called on the main thread.
+pub fn set_activation_policy_accessory() {
+    unsafe {
+        let mtm = MainThreadMarker::new_unchecked();
+        let app = NSApplication::sharedApplication(mtm);
+        if app.activationPolicy() != NSApplicationActivationPolicy::Accessory {
+            app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        }
+    }
+}
+
+/// Restores NSApplication activation policy to Regular when the main window is shown.
+/// Must be called on the main thread.
+pub fn set_activation_policy_regular() {
+    unsafe {
+        let mtm = MainThreadMarker::new_unchecked();
+        let app = NSApplication::sharedApplication(mtm);
+        if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+            app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        }
+    }
+}
+
+/// Returns whether the native drawer panel is currently visible on the active Space.
+/// Must be called on the main thread.
+pub fn is_drawer_visible<R: Runtime>(win: &WebviewWindow<R>) -> bool {
+    let Ok(ns_win_ptr) = win.ns_window() else {
+        return false;
+    };
+    if ns_win_ptr.is_null() {
+        return false;
+    }
+    unsafe {
+        let window = &*(ns_win_ptr as *const NSWindow);
+        window.isVisible() && window.isOnActiveSpace()
     }
 }
 
@@ -89,7 +131,7 @@ pub fn show_drawer_panel<R: Runtime>(win: &WebviewWindow<R>) {
     unsafe {
         let window = &*(ns_win_ptr as *const NSWindow);
         window.orderFrontRegardless();
-        window.makeKeyAndOrderFront(None);
+        window.makeKeyWindow();
     }
 }
 

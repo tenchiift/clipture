@@ -69,6 +69,14 @@ export interface ClipItem {
   media?: MediaMeta;
 }
 
+export interface ClipPatchPayload {
+  ids: string[];
+  category?: ClipCategory;
+  pinned?: boolean;
+  title?: string | null;
+  deleted?: boolean;
+}
+
 export interface ShortcutConfig {
   toggleShortcut: string;
   drawerShortcut: string;
@@ -103,6 +111,7 @@ export interface ElectronAPI {
   setAutoLaunch: (enabled: boolean) => Promise<boolean>;
   loadClips?: () => Promise<string | null>;
   saveClips?: (clipsJson: string) => Promise<void>;
+  patchClips?: (patch: ClipPatchPayload) => Promise<void>;
   initialClipsJson?: string | null;
   hideDrawer?: () => Promise<void>;
   getShortcuts?: () => Promise<ShortcutConfig>;
@@ -126,6 +135,7 @@ export interface ElectronAPI {
   onDrawerClose?: (callback: () => void) => () => void;
   onClipsUpdated?: (callback: () => void) => () => void;
   onOpenShortcutSettings?: (callback: () => void) => () => void;
+  onOpenUpdaterCheck?: (callback: () => void) => () => void;
   onShortcutsUpdated?: (callback: (cfg: ShortcutConfig) => void) => () => void;
 }
 

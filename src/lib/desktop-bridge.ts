@@ -90,6 +90,7 @@ export async function initDesktopBridge(): Promise<void> {
     loadClips: () => invoke<string | null>('clips_load'),
     saveClips: (clipsJson: string) =>
       invoke<void>('clips_save', { clipsJson }),
+    patchClips: (patch) => invoke<void>('clips_patch', { patch }),
     initialClipsJson,
     hideDrawer: () => invoke<void>('drawer_hide'),
     getShortcuts: () => invoke<ShortcutConfig>('app_get_shortcuts'),
@@ -108,6 +109,7 @@ export async function initDesktopBridge(): Promise<void> {
     onDrawerClose: createListener<void>('drawer:close'),
     onClipsUpdated: createListener<void>('clips:updated'),
     onOpenShortcutSettings: createListener<void>('shortcuts:open-settings'),
+    onOpenUpdaterCheck: createListener<void>('updater:open-check'),
     onShortcutsUpdated: createListener<ShortcutConfig>('shortcuts:updated'),
   };
 

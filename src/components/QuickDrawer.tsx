@@ -6,13 +6,34 @@ import {
   KeyRound,
   Pin,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from 'react';
 import appIcon from '../assets/icon.png';
 import { getMiniDragIcon, MINI_DRAG_ICON_DATA_URL } from '../lib/drag-icon';
-import { maskNonApiSecretText } from '../lib/privacy-guard';
+import { classifyLocally } from '../lib/local-classifier';
+import { maskNonApiSecretText, scanWithPrivacyGuard } from '../lib/privacy-guard';
 import type { BuiltinClipCategory, ClipItem } from '../types/clip';
+
+const STORAGE_KEY = 'ai-clipper:clips:v1';
+const MAX_CAPTURE_BYTES = 50 * 1024 * 1024;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
 
 const CUSTOM_CATEGORIES_KEY = 'ai-clipper:custom-categories:v1';
 const HIDDEN_BUILTINS_KEY = 'ai-clipper:hidden-builtins:v1';
@@ -133,8 +154,11 @@ export function QuickDrawer() {
   const [folderMenuOpen, setFolderMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [isClosing, setIsClosing] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dropStatus, setDropStatus] = useState<string | null>(null);
+  const [copiedIds, setCopiedIds] = useState<string[]>([]);
+  const [animState, setAnimState] = useState<'idle' | 'in' | 'out'>('in');
   const [drawerShortcutLabel, setDrawerShortcutLabel] = useState(
     window.electronAPI?.platform === 'win32' ? 'Ctrl+Alt+V' : '⌥⌘V',
   );
@@ -143,7 +167,9 @@ export function QuickDrawer() {
   const searchRef = useRef<HTMLInputElement>(null);
   const folderMenuRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const dropStatusTimerRef = useRef<number | null>(null);
   const isClosingRef = useRef(false);
+  const isInternalDragRef = useRef(false);
 
   const refreshFoldersFromStorage = useCallback(() => {
     const custom = loadCustomCategories();
@@ -159,26 +185,34 @@ export function QuickDrawer() {
     setSelectedFolders((prev) => prev.filter((id) => validIds.has(id)));
   }, []);
 
+  const isRefreshingRef = useRef(false);
+
   const refreshClips = useCallback(async () => {
     refreshFoldersFromStorage();
-    if (!window.electronAPI?.loadClips) return;
+    if (!window.electronAPI?.loadClips || isRefreshingRef.current) return;
+    isRefreshingRef.current = true;
     try {
       const raw = await window.electronAPI.loadClips();
-      if (raw) setClips(parseClips(raw));
+      if (raw !== undefined) {
+        setClips(raw ? parseClips(raw) : []);
+      }
     } catch {
       // Ignore read errors
+    } finally {
+      isRefreshingRef.current = false;
     }
   }, [refreshFoldersFromStorage]);
 
   const slideOutAndHide = useCallback(() => {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
-    setIsClosing(true);
+    setAnimState('out');
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
     }
     closeTimerRef.current = window.setTimeout(() => {
       isClosingRef.current = false;
+      setAnimState('idle');
       void window.electronAPI?.hideDrawer?.();
     }, 180);
   }, []);
@@ -194,16 +228,13 @@ export function QuickDrawer() {
       isClosingRef.current = false;
       setQuery('');
       setSelectedIndex(0);
-      setCopiedId(null);
-      setIsClosing(false);
+      setSelectedIds([]);
+      setIsDragging(false);
+      setDropStatus(null);
+      setCopiedIds([]);
       setFolderMenuOpen(false);
       refreshFoldersFromStorage();
-      const panel = panelRef.current;
-      if (panel) {
-        panel.classList.remove('drawer-morph-in', 'drawer-morph-out');
-        void panel.offsetWidth;
-        panel.classList.add('drawer-morph-in');
-      }
+      setAnimState('in');
       searchRef.current?.focus();
     });
 
@@ -215,13 +246,22 @@ export function QuickDrawer() {
       void refreshClips();
     });
 
+    const isWin = window.electronAPI?.platform === 'win32';
     const formatBadge = (raw: string) =>
-      raw
-        .replace(/CmdOrCtrl/gi, window.electronAPI?.platform === 'win32' ? 'Ctrl' : '⌘')
-        .replace(/Super|Cmd|Command/gi, '⌘')
-        .replace(/Alt|Option/gi, window.electronAPI?.platform === 'win32' ? 'Alt' : '⌥')
-        .replace(/Shift/gi, '⇧')
-        .replace(/\+/g, '');
+      isWin
+        ? raw
+            .replace(/CmdOrCtrl/gi, 'Ctrl')
+            .replace(/Control|Ctrl/gi, 'Ctrl')
+            .replace(/Super|Cmd|Command/gi, 'Win')
+            .replace(/Alt|Option/gi, 'Alt')
+            .replace(/Shift/gi, 'Shift')
+        : raw
+            .replace(/CmdOrCtrl/gi, '⌘')
+            .replace(/Super|Cmd|Command/gi, '⌘')
+            .replace(/Control|Ctrl/gi, '⌃')
+            .replace(/Alt|Option/gi, '⌥')
+            .replace(/Shift/gi, '⇧')
+            .replace(/\+/g, '');
 
     void window.electronAPI?.getShortcuts?.().then((cfg) => {
       if (cfg?.drawerShortcut) setDrawerShortcutLabel(formatBadge(cfg.drawerShortcut));
@@ -233,6 +273,9 @@ export function QuickDrawer() {
     return () => {
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
+      }
+      if (dropStatusTimerRef.current !== null) {
+        window.clearTimeout(dropStatusTimerRef.current);
       }
       unsubOpen?.();
       unsubClose?.();
@@ -337,6 +380,19 @@ export function QuickDrawer() {
     return q ? list : list.slice(0, 50);
   }, [clips, query, activeFolderSet, isSecret]);
 
+  const activeClip = useMemo(
+    () => filtered[selectedIndex] ?? filtered[0] ?? null,
+    [filtered, selectedIndex],
+  );
+
+  const multiSelectedClips = useMemo(() => {
+    if (selectedIds.length === 0) return activeClip ? [activeClip] : [];
+    const idSet = new Set(selectedIds);
+    return filtered.filter((c) => idSet.has(c.id));
+  }, [filtered, selectedIds, activeClip]);
+
+  const isMultiSelectActive = multiSelectedClips.length > 1;
+
   const handlePickClip = useCallback(
     async (clip: ClipItem) => {
       if (window.electronAPI) {
@@ -351,7 +407,7 @@ export function QuickDrawer() {
           await window.electronAPI.writeClipboard(clip.content);
         }
       }
-      setCopiedId(clip.id);
+      setCopiedIds([clip.id]);
       window.setTimeout(() => {
         slideOutAndHide();
       }, 140);
@@ -359,9 +415,281 @@ export function QuickDrawer() {
     [slideOutAndHide],
   );
 
+  const handlePickMultiple = useCallback(
+    async (targets: ClipItem[]) => {
+      if (targets.length === 0) return;
+      if (targets.length === 1) {
+        await handlePickClip(targets[0]);
+        return;
+      }
+      const joinedText = targets
+        .map((c) =>
+          c.kind === 'text'
+            ? c.content
+            : c.media?.localPath || c.media?.fileName || c.content,
+        )
+        .join('\n\n');
+      if (window.electronAPI) {
+        await window.electronAPI.writeClipboard(joinedText);
+      }
+      setCopiedIds(targets.map((c) => c.id));
+      window.setTimeout(() => {
+        slideOutAndHide();
+      }, 140);
+    },
+    [handlePickClip, slideOutAndHide],
+  );
+
+  const handleDeleteTargets = useCallback(async (targets: ClipItem[]) => {
+    if (targets.length === 0) return;
+    if (window.electronAPI) {
+      for (const clip of targets) {
+        if (clip.media?.localPath) {
+          await window.electronAPI.deleteMedia(clip.media.localPath);
+        }
+      }
+      const idList = targets.map((c) => c.id);
+      if (window.electronAPI.patchClips) {
+        void window.electronAPI.patchClips({ ids: idList, deleted: true });
+      }
+    }
+    const deletedIds = new Set(targets.map((c) => c.id));
+    setClips((prev) => prev.filter((c) => !deletedIds.has(c.id)));
+    setSelectedIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+    setSelectedIndex((prev) => Math.max(0, prev - 1));
+  }, []);
+
+  const handleTogglePinTargets = useCallback((targets: ClipItem[]) => {
+    if (targets.length === 0) return;
+    const allPinned = targets.every((c) => Boolean(c.pinned));
+    const nextPinned = !allPinned;
+    const idList = targets.map((c) => c.id);
+    const idSet = new Set(idList);
+    if (window.electronAPI?.patchClips) {
+      void window.electronAPI.patchClips({ ids: idList, pinned: nextPinned });
+    }
+    setClips((prev) =>
+      prev.map((c) => (idSet.has(c.id) ? { ...c, pinned: nextPinned } : c)),
+    );
+  }, []);
+
+  const handleClipClick = useCallback(
+    (
+      clip: ClipItem,
+      idx: number,
+      e?: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean },
+    ) => {
+      const isMeta = Boolean(e?.metaKey || e?.ctrlKey);
+      const isShift = Boolean(e?.shiftKey);
+
+      if (isShift && filtered.length > 0) {
+        const anchorId = activeClip?.id ?? clip.id;
+        const startIdx = filtered.findIndex((c) => c.id === anchorId);
+        const endIdx = idx;
+        if (startIdx !== -1 && endIdx !== -1) {
+          const [lo, hi] =
+            startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          const rangeIds = filtered.slice(lo, hi + 1).map((c) => c.id);
+          setSelectedIds((prev) =>
+            isMeta ? Array.from(new Set([...prev, ...rangeIds])) : rangeIds,
+          );
+          setSelectedIndex(idx);
+          return;
+        }
+      }
+
+      if (isMeta) {
+        setSelectedIds((prev) => {
+          if (prev.length === 0) {
+            return [clip.id];
+          }
+          if (prev.includes(clip.id)) {
+            return prev.filter((id) => id !== clip.id);
+          }
+          return [...prev, clip.id];
+        });
+        setSelectedIndex(idx);
+        return;
+      }
+
+      void handlePickClip(clip);
+    },
+    [filtered, activeClip, handlePickClip],
+  );
+
+  const showDropStatus = useCallback((msg: string) => {
+    setDropStatus(msg);
+    if (dropStatusTimerRef.current !== null) {
+      window.clearTimeout(dropStatusTimerRef.current);
+    }
+    dropStatusTimerRef.current = window.setTimeout(() => {
+      setDropStatus(null);
+    }, 2200);
+  }, []);
+
+  const persistDrawerClips = useCallback((nextClips: ClipItem[]) => {
+    if (window.electronAPI?.saveClips) {
+      void window.electronAPI.saveClips(JSON.stringify(nextClips));
+      return;
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextClips));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleDrawerDrop = useCallback(
+    async (e: DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragging(false);
+      if (isInternalDragRef.current) {
+        isInternalDragRef.current = false;
+        return;
+      }
+
+      const files = Array.from(e.dataTransfer.files ?? []);
+      if (files.length > 0) {
+        const newItems: ClipItem[] = [];
+        let skipped = 0;
+
+        for (const file of files) {
+          if (file.size >= MAX_CAPTURE_BYTES) {
+            skipped += 1;
+            continue;
+          }
+          const mimeType = file.type || 'application/octet-stream';
+          const isImage = mimeType.startsWith('image/');
+          const fileName =
+            file.name ||
+            (isImage ? `dropped-image-${Date.now()}.png` : `file-${Date.now()}`);
+          const ext = fileName.includes('.')
+            ? fileName.split('.').pop()?.toLowerCase()
+            : undefined;
+          const kind = isImage ? 'image' : 'file';
+
+          if (window.electronAPI?.isElectron && window.electronAPI.saveMedia) {
+            const buffer = await file.arrayBuffer();
+            const saved = await window.electronAPI.saveMedia({
+              fileName,
+              mimeType,
+              bytes: Array.from(new Uint8Array(buffer)),
+            });
+            newItems.push({
+              id: crypto.randomUUID(),
+              kind,
+              content: fileName,
+              category: kind,
+              tags: ext ? [kind, ext] : [kind],
+              isSensitive: false,
+              privacyReason: null,
+              maskedPreview: fileName,
+              aiBlocked: false,
+              createdAt: new Date().toISOString(),
+              media: {
+                fileName,
+                mimeType,
+                sizeBytes: saved.sizeBytes,
+                localPath: saved.localPath,
+                dataUrl: saved.dataUrl,
+                width: saved.width,
+                height: saved.height,
+              },
+            });
+          } else {
+            const dataUrl = isImage ? await readFileAsDataUrl(file) : undefined;
+            newItems.push({
+              id: crypto.randomUUID(),
+              kind,
+              content: fileName,
+              category: kind,
+              tags: ext ? [kind, ext] : [kind],
+              isSensitive: false,
+              privacyReason: null,
+              maskedPreview: fileName,
+              aiBlocked: false,
+              createdAt: new Date().toISOString(),
+              media: {
+                fileName,
+                mimeType,
+                sizeBytes: file.size,
+                dataUrl,
+              },
+            });
+          }
+        }
+
+        if (newItems.length > 0) {
+          setClips((prev) => {
+            const next = [...newItems, ...prev];
+            persistDrawerClips(next);
+            return next;
+          });
+          setSelectedIndex(0);
+          setSelectedIds(newItems.map((c) => c.id));
+          showDropStatus(
+            skipped > 0
+              ? `Saved ${newItems.length} (skipped ${skipped} ≥ 50 MB)`
+              : newItems.length === 1
+                ? `Saved ${newItems[0].media?.fileName ?? 'item'}`
+                : `Saved ${newItems.length} items`,
+          );
+        } else if (skipped > 0) {
+          showDropStatus(`Skipped ${skipped} file${skipped === 1 ? '' : 's'} ≥ 50 MB`);
+        }
+        return;
+      }
+
+      const droppedText =
+        e.dataTransfer.getData('text/plain') ||
+        e.dataTransfer.getData('text/uri-list');
+      if (droppedText && droppedText.trim()) {
+        if (new Blob([droppedText]).size >= MAX_CAPTURE_BYTES) {
+          showDropStatus('Skipped clip ≥ 50 MB');
+          return;
+        }
+        const privacy = scanWithPrivacyGuard(droppedText);
+        const { category, tags } = classifyLocally(
+          droppedText,
+          privacy.isSensitive,
+        );
+        const newItem: ClipItem = {
+          id: crypto.randomUUID(),
+          kind: 'text',
+          content: droppedText,
+          category,
+          tags,
+          isSensitive: privacy.isSensitive,
+          privacyReason: privacy.reason,
+          maskedPreview: privacy.maskedPreview,
+          aiBlocked: privacy.isSensitive,
+          createdAt: new Date().toISOString(),
+        };
+        setClips((prev) => {
+          const deduped = prev.filter((item) => item.content !== droppedText);
+          const next = [newItem, ...deduped];
+          persistDrawerClips(next);
+          return next;
+        });
+        setSelectedIndex(0);
+        setSelectedIds([newItem.id]);
+        showDropStatus('Saved dropped clip');
+      }
+    },
+    [persistDrawerClips, showDropStatus],
+  );
+
   const handleDragStart = useCallback(
     (e: DragEvent<HTMLElement>, clip: ClipItem) => {
       e.stopPropagation();
+      isInternalDragRef.current = true;
+      const activeBatch =
+        multiSelectedClips.length > 1 &&
+        multiSelectedClips.some((c) => c.id === clip.id)
+          ? multiSelectedClips
+          : null;
+
       const custom = customCategories.find((c) => c.id === clip.category);
       const baseType = custom?.baseType ?? clip.category;
       const isUrl =
@@ -369,6 +697,36 @@ export function QuickDrawer() {
 
       if (window.electronAPI?.isElectron && window.electronAPI.startDrag) {
         e.preventDefault();
+        if (activeBatch) {
+          const localPaths = activeBatch
+            .map((c) => c.media?.localPath)
+            .filter((p): p is string => Boolean(p));
+          if (localPaths.length > 0 && localPaths.length === activeBatch.length) {
+            void window.electronAPI.startDrag({
+              item: localPaths,
+              icon: MINI_DRAG_ICON_DATA_URL,
+              mode: 'copy',
+            });
+            return;
+          }
+          const joinedText = activeBatch
+            .map((c) =>
+              c.kind === 'text'
+                ? c.content
+                : c.media?.localPath || c.media?.fileName || c.content,
+            )
+            .join('\n\n');
+          void window.electronAPI.startDrag({
+            item: {
+              data: { 'public.utf8-plain-text': joinedText },
+              types: ['public.utf8-plain-text'],
+            },
+            icon: MINI_DRAG_ICON_DATA_URL,
+            mode: 'copy',
+          });
+          return;
+        }
+
         if (clip.kind === 'text') {
           const data: Record<string, string> = {
             'public.utf8-plain-text': clip.content,
@@ -401,6 +759,17 @@ export function QuickDrawer() {
       }
 
       e.dataTransfer.effectAllowed = 'copy';
+      if (activeBatch) {
+        const joinedText = activeBatch
+          .map((c) =>
+            c.kind === 'text'
+              ? c.content
+              : c.media?.localPath || c.media?.fileName || c.content,
+          )
+          .join('\n\n');
+        e.dataTransfer.setData('text/plain', joinedText);
+        return;
+      }
       if (clip.kind === 'text') {
         e.dataTransfer.setData('text/plain', clip.content);
         if (isUrl) {
@@ -432,45 +801,172 @@ export function QuickDrawer() {
         }
       }
     },
-    [customCategories],
+    [customCategories, multiSelectedClips],
   );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement as HTMLInputElement | null;
+      const isTypingInSearch = activeEl === searchRef.current;
+      const hasSearchTextSelection =
+        isTypingInSearch &&
+        activeEl &&
+        activeEl.selectionStart !== null &&
+        activeEl.selectionEnd !== null &&
+        activeEl.selectionEnd > activeEl.selectionStart;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        if (isTypingInSearch && query.length > 0) {
+          return;
+        }
+        if (filtered.length > 0) {
+          e.preventDefault();
+          setSelectedIds(filtered.map((c) => c.id));
+        }
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
+        if (hasSearchTextSelection) return;
+        const pageSelection = window.getSelection()?.toString();
+        if (pageSelection) return;
+        if (multiSelectedClips.length > 0) {
+          e.preventDefault();
+          void handlePickMultiple(multiSelectedClips);
+        }
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'x') {
+        if (hasSearchTextSelection) return;
+        if (multiSelectedClips.length > 0) {
+          e.preventDefault();
+          void handleDeleteTargets(multiSelectedClips);
+        }
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p') {
+        if (multiSelectedClips.length > 0) {
+          e.preventDefault();
+          handleTogglePinTargets(multiSelectedClips);
+        }
+        return;
+      }
+
       if (e.key === 'Escape') {
         e.preventDefault();
         if (folderMenuOpen) {
           setFolderMenuOpen(false);
           return;
         }
+        if (isMultiSelectActive || selectedIds.length > 0) {
+          setSelectedIds([]);
+          return;
+        }
+        if (query) {
+          setQuery('');
+          setSelectedIndex(0);
+          return;
+        }
         slideOutAndHide();
         return;
       }
+
       if (filtered.length === 0) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex((prev) => (prev + 1) % filtered.length);
+        const nextIdx = (selectedIndex + 1) % filtered.length;
+        setSelectedIndex(nextIdx);
+        setSelectedIds([filtered[nextIdx].id]);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
+        const prevIdx = (selectedIndex - 1 + filtered.length) % filtered.length;
+        setSelectedIndex(prevIdx);
+        setSelectedIds([filtered[prevIdx].id]);
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        const target = filtered[selectedIndex] ?? filtered[0];
-        if (target) void handlePickClip(target);
+        if (isMultiSelectActive) {
+          void handlePickMultiple(multiSelectedClips);
+        } else {
+          const target = filtered[selectedIndex] ?? filtered[0];
+          if (target) void handlePickClip(target);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [filtered, selectedIndex, folderMenuOpen, handlePickClip, slideOutAndHide]);
+  }, [
+    filtered,
+    selectedIndex,
+    selectedIds,
+    multiSelectedClips,
+    isMultiSelectActive,
+    query,
+    folderMenuOpen,
+    handlePickClip,
+    handlePickMultiple,
+    handleDeleteTargets,
+    handleTogglePinTargets,
+    slideOutAndHide,
+  ]);
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-transparent p-2">
+    <div
+      className="h-screen w-screen overflow-hidden bg-transparent p-2"
+      onDragOver={(e) => {
+        if (isInternalDragRef.current) return;
+        const types = Array.from(e.dataTransfer.types ?? []);
+        if (
+          !types.includes('Files') &&
+          !types.includes('text/plain') &&
+          !types.includes('text/uri-list')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsDragging(false);
+        }
+      }}
+      onDrop={(e) => void handleDrawerDrop(e)}
+    >
       <div
         ref={panelRef}
-        className={`flex h-full w-full origin-top-left flex-col border-2 border-[#2C3038] bg-[#F5F3EE] text-[#1E293B] shadow-[4px_4px_0_#2C3038] ${
-          isClosing ? 'drawer-morph-out' : 'drawer-morph-in'
+        className={`relative flex h-full w-full origin-top-left flex-col border-2 border-[#2C3038] bg-[#F5F3EE] text-[#1E293B] shadow-[4px_4px_0_#2C3038] ${
+          animState === 'out'
+            ? 'drawer-morph-out'
+            : animState === 'in'
+              ? 'drawer-morph-in'
+              : ''
         }`}
       >
+        {isDragging && (
+          <div className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#F5F3EE]/90 p-4">
+            <div className="border-2 border-[#2C3038] bg-[#F3E8B8] px-5 py-4 text-center shadow-[4px_4px_0_#2C3038]">
+              <Upload
+                className="mx-auto mb-2 h-6 w-6 text-[#1E293B]"
+                aria-hidden="true"
+              />
+              <p className="text-xs font-bold uppercase text-[#1E293B]">
+                Drop files, images, or text
+              </p>
+              <p className="mt-0.5 text-[10px] font-medium text-[#475569]">
+                Saved locally to Clipture
+              </p>
+            </div>
+          </div>
+        )}
         {/* Header */}
         <div className="relative flex items-center gap-1.5 border-b-2 border-[#2C3038] bg-[#EAE6DC] px-2.5 py-2">
           <img
@@ -495,7 +991,7 @@ export function QuickDrawer() {
               title={folderButtonTitle}
               className={`nb-press flex w-full items-center justify-between gap-1 px-1.5 py-0.5 text-[10px] uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] ${
                 selectedFolders.length > 0
-                  ? 'bg-[#CBDDF0] hover:bg-[#F3E8B8]'
+                  ? 'bg-[#F3E8B8] hover:bg-[#F3E8B8]'
                   : 'bg-[#FCFBF8] hover:bg-[#F3E8B8]'
               }`}
             >
@@ -540,7 +1036,7 @@ export function QuickDrawer() {
                         key={folder.id}
                         className={`flex items-center gap-1 border-2 border-[#2C3038] ${
                           isChecked
-                            ? 'bg-[#CBDDF0]'
+                            ? 'bg-[#F3E8B8]'
                             : 'bg-[#FCFBF8] hover:bg-[#EAE6DC]/70'
                         }`}
                       >
@@ -610,7 +1106,7 @@ export function QuickDrawer() {
                 setQuery(e.target.value);
                 setSelectedIndex(0);
               }}
-              placeholder="Search clips to copy..."
+              placeholder="Search clips or drop files..."
               className="w-full border-2 border-[#2C3038] bg-[#FCFBF8] py-1.5 pl-8 pr-2.5 text-xs font-medium text-[#1E293B] shadow-[2px_2px_0_#2C3038] placeholder:text-[#64748B]"
             />
           </div>
@@ -625,9 +1121,13 @@ export function QuickDrawer() {
           ) : (
             <ul className="flex flex-col gap-2">
               {filtered.map((clip, idx) => {
-                const active = idx === selectedIndex;
+                const isSelected = idx === selectedIndex;
+                const isMultiSelected =
+                  isMultiSelectActive &&
+                  multiSelectedClips.some((c) => c.id === clip.id);
+                const isHighlighted = isSelected || isMultiSelected;
                 const secret = isSecret(clip);
-                const isCopied = copiedId === clip.id;
+                const isCopied = copiedIds.includes(clip.id);
                 const masked = clip.isSensitive
                   ? clip.maskedPreview
                   : maskNonApiSecretText(clip.content);
@@ -642,24 +1142,44 @@ export function QuickDrawer() {
                       tabIndex={0}
                       draggable
                       onDragStart={(e) => handleDragStart(e, clip)}
-                      onClick={() => void handlePickClip(clip)}
+                      onDragEnd={() => {
+                        isInternalDragRef.current = false;
+                      }}
+                      onClick={(e) => handleClipClick(clip, idx, e)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          void handlePickClip(clip);
+                          if (isMultiSelectActive) {
+                            void handlePickMultiple(multiSelectedClips);
+                          } else {
+                            void handlePickClip(clip);
+                          }
                         }
                       }}
-                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onMouseEnter={() => {
+                        if (!isMultiSelectActive && selectedIds.length === 0) {
+                          setSelectedIndex(idx);
+                        }
+                      }}
+                      aria-selected={isHighlighted}
                       className={`nb-press flex h-[76px] w-full cursor-grab select-none flex-col justify-between overflow-hidden p-2.5 text-left font-normal active:cursor-grabbing ${
                         isCopied
                           ? 'bg-[#CBE4D3] shadow-[3px_3px_0_#2C3038]'
-                          : active
+                          : isHighlighted
                             ? 'bg-[#F3E8B8] shadow-[3px_3px_0_#2C3038]'
                             : 'bg-[#FCFBF8] hover:bg-[#EAE6DC]/70'
                       }`}
                     >
                       <div className="flex w-full shrink-0 items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-1.5">
+                          {isMultiSelectActive && isHighlighted && (
+                            <span
+                              className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center border border-[#2C3038] bg-[#1E293B] text-[#FCFBF8]"
+                              aria-hidden="true"
+                            >
+                              <Check className="h-2.5 w-2.5" />
+                            </span>
+                          )}
                           <span className="shrink-0 border border-[#2C3038] bg-[#EAE6DC] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#1E293B]">
                             {getCategoryLabel(clip.category)}
                           </span>
@@ -724,9 +1244,25 @@ export function QuickDrawer() {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t-2 border-[#2C3038] bg-[#EAE6DC] px-3 py-1.5 text-[10px] font-bold text-[#475569]">
-          <span>↑↓ Select · ↵ Copy &amp; Close</span>
-          <span>Esc Close</span>
+        <div className="flex items-center justify-between gap-2 border-t-2 border-[#2C3038] bg-[#EAE6DC] px-3 py-1.5 text-[10px] font-bold text-[#475569]">
+          <span className="truncate">
+            {dropStatus
+              ? dropStatus
+              : isMultiSelectActive
+                ? `${multiSelectedClips.length} selected · ↵ Copy & Close`
+                : '↑↓ Select · ⌘Click Multi · Drop Files'}
+          </span>
+          {isMultiSelectActive ? (
+            <button
+              type="button"
+              onClick={() => void handlePickMultiple(multiSelectedClips)}
+              className="nb-press shrink-0 bg-[#F3E8B8] px-2 py-0.5 text-[10px] font-bold uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
+            >
+              Copy ({multiSelectedClips.length})
+            </button>
+          ) : (
+            <span className="shrink-0">Esc Close</span>
+          )}
         </div>
       </div>
     </div>

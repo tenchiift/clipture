@@ -32,6 +32,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { getVersion } from '@tauri-apps/api/app';
+import { relaunch } from '@tauri-apps/plugin-process';
+import { check, type Update } from '@tauri-apps/plugin-updater';
 import {
   useCallback,
   useEffect,
@@ -186,11 +189,46 @@ function handleClipDragStart(
   e: DragEvent<HTMLElement>,
   clip: ClipItem,
   customCategories: CustomCategory[],
+  multiClips?: ClipItem[],
 ) {
   e.stopPropagation();
+  const activeBatch =
+    multiClips && multiClips.length > 1 && multiClips.some((c) => c.id === clip.id)
+      ? multiClips
+      : null;
 
   if (window.electronAPI?.isElectron && window.electronAPI.startDrag) {
     e.preventDefault();
+    if (activeBatch) {
+      const localPaths = activeBatch
+        .map((c) => c.media?.localPath)
+        .filter((p): p is string => Boolean(p));
+      if (localPaths.length > 0 && localPaths.length === activeBatch.length) {
+        void window.electronAPI.startDrag({
+          item: localPaths,
+          icon: MINI_DRAG_ICON_DATA_URL,
+          mode: 'copy',
+        });
+        return;
+      }
+      const joinedText = activeBatch
+        .map((c) =>
+          c.kind === 'text'
+            ? c.content
+            : c.media?.localPath || c.media?.fileName || c.content,
+        )
+        .join('\n\n');
+      void window.electronAPI.startDrag({
+        item: {
+          data: { 'public.utf8-plain-text': joinedText },
+          types: ['public.utf8-plain-text'],
+        },
+        icon: MINI_DRAG_ICON_DATA_URL,
+        mode: 'copy',
+      });
+      return;
+    }
+
     const baseType = getCategoryBaseType(clip.category, customCategories);
     const isUrl =
       baseType === 'url' || /^https?:\/\//i.test(clip.content.trim());
@@ -227,6 +265,17 @@ function handleClipDragStart(
   }
 
   e.dataTransfer.effectAllowed = 'copy';
+  if (activeBatch) {
+    const joinedText = activeBatch
+      .map((c) =>
+        c.kind === 'text'
+          ? c.content
+          : c.media?.localPath || c.media?.fileName || c.content,
+      )
+      .join('\n\n');
+    e.dataTransfer.setData('text/plain', joinedText);
+    return;
+  }
   if (clip.kind === 'text') {
     e.dataTransfer.setData('text/plain', clip.content);
     const baseType = getCategoryBaseType(clip.category, customCategories);
@@ -414,13 +463,16 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(
     () => clips[0]?.id ?? null,
   );
+  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+    clips[0]?.id ? [clips[0].id] : [],
+  );
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [focusAutoImport, setFocusAutoImport] = useState(true);
   const [autoLaunch, setAutoLaunch] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [moveClipId, setMoveClipId] = useState<string | null>(null);
+  const [moveClipIds, setMoveClipIds] = useState<string[]>([]);
   const [customCategories, setCustomCategories] = useState<CustomCategory[]>(() => {
     try {
       const saved = localStorage.getItem(CUSTOM_CATEGORIES_KEY);
@@ -472,7 +524,7 @@ export function App() {
       return false;
     }
   });
-  const [deleteClipTarget, setDeleteClipTarget] = useState<ClipItem | null>(
+  const [deleteClipTargets, setDeleteClipTargets] = useState<ClipItem[] | null>(
     null,
   );
   const [dontRemindDelete, setDontRemindDelete] = useState(false);
@@ -752,24 +804,166 @@ export function App() {
     };
   }, [isElectron]);
 
+  const latestClipsRef = useRef(clips);
+  latestClipsRef.current = clips;
+  const skipNextFullSaveRef = useRef(false);
+  const hasPendingFullSaveRef = useRef(false);
+  const lastSavedRawRef = useRef<string | null>(null);
+
+  const persistClipsNow = useCallback(
+    (items: ClipItem[]) => {
+      hasPendingFullSaveRef.current = false;
+      const serialized = JSON.stringify(items);
+      if (isElectron && window.electronAPI?.saveClips) {
+        if (!isDiskReady) return;
+        lastSavedRawRef.current = serialized;
+        void window.electronAPI.saveClips(serialized);
+        return;
+      }
+      try {
+        localStorage.setItem(STORAGE_KEY, serialized);
+      } catch {
+        // Ignore quota errors on large media; clips are persisted to clips.json on disk
+      }
+    },
+    [isElectron, isDiskReady],
+  );
+
   useEffect(() => {
-    if (isElectron && window.electronAPI?.saveClips) {
-      if (!isDiskReady) return;
-      void window.electronAPI.saveClips(JSON.stringify(clips));
+    if (!isElectron || !window.electronAPI?.onClipsUpdated) return;
+    return window.electronAPI.onClipsUpdated(() => {
+      void window.electronAPI?.loadClips?.().then((raw) => {
+        if (!raw || raw === lastSavedRawRef.current) return;
+        const parsed = normalizeStoredClips(raw);
+        if (!parsed) return;
+        lastSavedRawRef.current = raw;
+        skipNextFullSaveRef.current = true;
+        setClips(parsed);
+      });
+    });
+  }, [isElectron]);
+
+  useEffect(() => {
+    if (isElectron && !isDiskReady) return;
+    if (skipNextFullSaveRef.current) {
+      skipNextFullSaveRef.current = false;
       return;
     }
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(clips));
-    } catch {
-      // Ignore quota errors on large media; clips are persisted to clips.json on disk
-    }
-  }, [clips, isElectron, isDiskReady]);
+    hasPendingFullSaveRef.current = true;
+    const timer = window.setTimeout(() => {
+      persistClipsNow(latestClipsRef.current);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [clips, isElectron, isDiskReady, persistClipsNow]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (hasPendingFullSaveRef.current) {
+        persistClipsNow(latestClipsRef.current);
+      }
+    };
+    window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, [persistClipsNow]);
 
   const isWindows = isElectron
     ? window.electronAPI?.platform === 'win32'
     : /^win/i.test(navigator.platform || '') ||
       /windows/i.test(navigator.userAgent || '');
-  const modPrefix = isWindows ? 'Win+' : '⌘';
+  const modPrefix = isWindows ? 'Ctrl+' : '⌘';
+
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<
+    'idle' | 'checking' | 'available' | 'downloading' | 'up-to-date' | 'error'
+  >('idle');
+  const [updateInfo, setUpdateInfo] = useState<{
+    version: string;
+    date?: string;
+    body?: string;
+  } | null>(null);
+  const [appVersion, setAppVersion] = useState('0.3.1');
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const pendingUpdateRef = useRef<Update | null>(null);
+
+  const runUpdateCheck = useCallback(async () => {
+    setUpdateStatus('checking');
+    setUpdateError(null);
+    setUpdateInfo(null);
+    setDownloadProgress(null);
+    pendingUpdateRef.current = null;
+    try {
+      if (isElectron) {
+        try {
+          const ver = await getVersion();
+          setAppVersion(ver);
+        } catch {
+          // Keep fallback version
+        }
+      }
+      const update = await check();
+      if (update) {
+        pendingUpdateRef.current = update;
+        setUpdateInfo({
+          version: update.version,
+          date: update.date,
+          body: update.body,
+        });
+        setUpdateStatus('available');
+      } else {
+        setUpdateStatus('up-to-date');
+      }
+    } catch (err) {
+      setUpdateError(
+        err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : 'Could not check for updates',
+      );
+      setUpdateStatus('error');
+    }
+  }, [isElectron]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    const update = pendingUpdateRef.current;
+    if (!update) return;
+    setUpdateStatus('downloading');
+    setUpdateError(null);
+    setDownloadProgress(0);
+    let downloaded = 0;
+    let total = 0;
+    try {
+      await update.downloadAndInstall((event) => {
+        if (event.event === 'Started') {
+          total = event.data.contentLength ?? 0;
+          downloaded = 0;
+          setDownloadProgress(0);
+        } else if (event.event === 'Progress') {
+          downloaded += event.data.chunkLength;
+          if (total > 0) {
+            setDownloadProgress(Math.min(100, Math.round((downloaded / total) * 100)));
+          }
+        } else if (event.event === 'Finished') {
+          setDownloadProgress(100);
+        }
+      });
+      await relaunch();
+    } catch (err) {
+      setUpdateError(
+        err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : 'Failed to install update',
+      );
+      setUpdateStatus('error');
+    }
+  }, []);
 
   useEffect(() => {
     if (!isElectron || !window.electronAPI) return;
@@ -795,11 +989,16 @@ export function App() {
       setShortcutConfig(cfg);
       setShortcutDraft(cfg);
     });
+    const unsubUpdater = window.electronAPI.onOpenUpdaterCheck?.(() => {
+      setUpdateModalOpen(true);
+      void runUpdateCheck();
+    });
     return () => {
       unsubOpen?.();
       unsubUpdated?.();
+      unsubUpdater?.();
     };
-  }, [isElectron]);
+  }, [isElectron, runUpdateCheck]);
 
   const handleToggleAutoLaunch = useCallback(async () => {
     if (!window.electronAPI) return;
@@ -830,6 +1029,64 @@ export function App() {
     [filteredClips, selectedId],
   );
 
+  const multiSelectedClips = useMemo(() => {
+    if (selectedIds.length === 0) return selectedClip ? [selectedClip] : [];
+    const idSet = new Set(selectedIds);
+    return filteredClips.filter((c) => idSet.has(c.id));
+  }, [filteredClips, selectedIds, selectedClip]);
+
+  const isMultiSelectActive = multiSelectedClips.length > 1;
+
+  const handleSelectClip = useCallback(
+    (
+      clipId: string,
+      e?: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean },
+    ) => {
+      const isMeta = Boolean(e?.metaKey || e?.ctrlKey);
+      const isShift = Boolean(e?.shiftKey);
+
+      if (isShift && filteredClips.length > 0) {
+        const anchorId = selectedClip?.id ?? clipId;
+        const startIdx = filteredClips.findIndex((c) => c.id === anchorId);
+        const endIdx = filteredClips.findIndex((c) => c.id === clipId);
+        if (startIdx !== -1 && endIdx !== -1) {
+          const [lo, hi] =
+            startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          const rangeIds = filteredClips.slice(lo, hi + 1).map((c) => c.id);
+          setSelectedIds((prev) => {
+            if (isMeta) {
+              return Array.from(new Set([...prev, ...rangeIds]));
+            }
+            return rangeIds;
+          });
+          setSelectedId(clipId);
+          return;
+        }
+      }
+
+      if (isMeta) {
+        setSelectedIds((prev) => {
+          const base =
+            prev.length > 0 ? prev : selectedClip ? [selectedClip.id] : [];
+          if (base.includes(clipId)) {
+            const next = base.filter((id) => id !== clipId);
+            if (selectedId === clipId) {
+              setSelectedId(next[next.length - 1] ?? null);
+            }
+            return next;
+          }
+          setSelectedId(clipId);
+          return [...base, clipId];
+        });
+        return;
+      }
+
+      setSelectedId(clipId);
+      setSelectedIds([clipId]);
+    },
+    [filteredClips, selectedClip, selectedId],
+  );
+
   const handleCopyItem = useCallback(
     async (clip: ClipItem) => {
       if (clip.kind === 'image') {
@@ -845,36 +1102,106 @@ export function App() {
     [copyFileToClipboard, copyImageToClipboard, copyToClipboard],
   );
 
-  const handleDeleteItem = useCallback(
-    async (clip: ClipItem) => {
-      if (isElectron && clip.media?.localPath && window.electronAPI) {
-        await window.electronAPI.deleteMedia(clip.media.localPath);
+  const handleCopyMultiple = useCallback(
+    async (targets: ClipItem[]) => {
+      if (targets.length === 0) return;
+      if (targets.length === 1) {
+        await handleCopyItem(targets[0]);
+        return;
       }
-      setClips((prev) => prev.filter((c) => c.id !== clip.id));
-      if (selectedId === clip.id) {
-        setSelectedId(null);
-      }
+      const text = targets
+        .map((c) =>
+          c.kind === 'text'
+            ? c.content
+            : c.media?.localPath || c.media?.fileName || c.content,
+        )
+        .join('\n\n');
+      await copyToClipboard(text);
+      showActionToast(`Copied ${targets.length} clips`);
     },
-    [isElectron, selectedId],
+    [handleCopyItem, copyToClipboard, showActionToast],
   );
 
-  const requestDeleteClip = useCallback(
-    (clip: ClipItem) => {
+  const handleDeleteItems = useCallback(
+    async (targets: ClipItem[]) => {
+      if (targets.length === 0) return;
+      if (isElectron && window.electronAPI) {
+        for (const clip of targets) {
+          if (clip.media?.localPath) {
+            await window.electronAPI.deleteMedia(clip.media.localPath);
+          }
+        }
+      }
+      const idList = targets.map((c) => c.id);
+      const deletedIds = new Set(idList);
+      if (isElectron && window.electronAPI?.patchClips) {
+        skipNextFullSaveRef.current = true;
+        void window.electronAPI.patchClips({ ids: idList, deleted: true });
+      }
+      setClips((prev) => prev.filter((c) => !deletedIds.has(c.id)));
+      setSelectedIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+      setMoveClipIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+      if (selectedId && deletedIds.has(selectedId)) {
+        setSelectedId(null);
+      }
+      if (targets.length > 1) {
+        showActionToast(`Deleted ${targets.length} clips`);
+      }
+    },
+    [isElectron, selectedId, showActionToast],
+  );
+
+  const requestDeleteClips = useCallback(
+    (targets: ClipItem[]) => {
+      if (targets.length === 0) return;
       if (skipDeleteConfirm) {
-        void handleDeleteItem(clip);
+        void handleDeleteItems(targets);
         return;
       }
       setDontRemindDelete(false);
-      setDeleteClipTarget(clip);
+      setDeleteClipTargets(targets);
     },
-    [skipDeleteConfirm, handleDeleteItem],
+    [skipDeleteConfirm, handleDeleteItems],
   );
 
-  const handleTogglePin = useCallback((id: string) => {
-    setClips((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, pinned: !c.pinned } : c)),
-    );
-  }, []);
+  const handleTogglePin = useCallback(
+    (id: string) => {
+      const current = latestClipsRef.current.find((c) => c.id === id);
+      const nextPinned = !current?.pinned;
+      if (isElectron && window.electronAPI?.patchClips) {
+        skipNextFullSaveRef.current = true;
+        void window.electronAPI.patchClips({ ids: [id], pinned: nextPinned });
+      }
+      setClips((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, pinned: nextPinned } : c)),
+      );
+    },
+    [isElectron],
+  );
+
+  const handleTogglePinMultiple = useCallback(
+    (targets: ClipItem[]) => {
+      if (targets.length === 0) return;
+      const allPinned = targets.every((c) => Boolean(c.pinned));
+      const nextPinned = !allPinned;
+      const idList = targets.map((c) => c.id);
+      const idSet = new Set(idList);
+      if (isElectron && window.electronAPI?.patchClips) {
+        skipNextFullSaveRef.current = true;
+        void window.electronAPI.patchClips({
+          ids: idList,
+          pinned: nextPinned,
+        });
+      }
+      setClips((prev) =>
+        prev.map((c) => (idSet.has(c.id) ? { ...c, pinned: nextPinned } : c)),
+      );
+      showActionToast(
+        `${allPinned ? 'Unpinned' : 'Pinned'} ${targets.length} clip${targets.length === 1 ? '' : 's'}`,
+      );
+    },
+    [isElectron, showActionToast],
+  );
 
   // Keyboard navigation
   useEffect(() => {
@@ -892,10 +1219,19 @@ export function App() {
       }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
-        if (selectedClip && !isCreatingCategory && !editingTitleId) {
+        const targets = isMultiSelectActive
+          ? multiSelectedClips
+          : selectedClip
+            ? [selectedClip]
+            : [];
+        if (targets.length > 0 && !isCreatingCategory && !editingTitleId) {
           e.preventDefault();
-          setMoveClipId((prev) =>
-            prev === selectedClip.id ? null : selectedClip.id,
+          const targetIds = targets.map((c) => c.id);
+          setMoveClipIds((prev) =>
+            prev.length === targetIds.length &&
+            targetIds.every((id) => prev.includes(id))
+              ? []
+              : targetIds,
           );
         }
         return;
@@ -905,44 +1241,66 @@ export function App() {
       const isTypingInField =
         activeTag === 'INPUT' || activeTag === 'TEXTAREA';
 
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        if (
+          !isTypingInField &&
+          !isCreatingCategory &&
+          !editingTitleId &&
+          filteredClips.length > 0
+        ) {
+          e.preventDefault();
+          setSelectedIds(filteredClips.map((c) => c.id));
+          if (!selectedId) setSelectedId(filteredClips[0].id);
+        }
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
         const hasSelection = Boolean(window.getSelection()?.toString());
         if (
-          selectedClip &&
           !isTypingInField &&
           !hasSelection &&
           !isCreatingCategory &&
           !editingTitleId
         ) {
-          e.preventDefault();
-          void handleCopyItem(selectedClip);
+          if (isMultiSelectActive) {
+            e.preventDefault();
+            void handleCopyMultiple(multiSelectedClips);
+            return;
+          }
+          if (selectedClip) {
+            e.preventDefault();
+            void handleCopyItem(selectedClip);
+          }
         }
         return;
       }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'x') {
-        if (deleteClipTarget) {
+        if (deleteClipTargets) {
           e.preventDefault();
-          const target = deleteClipTarget;
-          setDeleteClipTarget(null);
-          void handleDeleteItem(target);
+          const targets = deleteClipTargets;
+          setDeleteClipTargets(null);
+          void handleDeleteItems(targets);
           return;
         }
-        if (
-          selectedClip &&
-          !isTypingInField &&
-          !isCreatingCategory &&
-          !editingTitleId
-        ) {
-          e.preventDefault();
-          requestDeleteClip(selectedClip);
+        if (!isTypingInField && !isCreatingCategory && !editingTitleId) {
+          const targets = isMultiSelectActive
+            ? multiSelectedClips
+            : selectedClip
+              ? [selectedClip]
+              : [];
+          if (targets.length > 0) {
+            e.preventDefault();
+            requestDeleteClips(targets);
+          }
         }
         return;
       }
 
       if (e.key === 'Escape') {
-        if (deleteClipTarget) {
-          setDeleteClipTarget(null);
+        if (deleteClipTargets) {
+          setDeleteClipTargets(null);
           return;
         }
         if (editingTitleId) {
@@ -967,8 +1325,12 @@ export function App() {
           setNewCategoryName('');
           return;
         }
-        if (moveClipId) {
-          setMoveClipId(null);
+        if (moveClipIds.length > 0) {
+          setMoveClipIds([]);
+          return;
+        }
+        if (isMultiSelectActive) {
+          setSelectedIds(selectedClip ? [selectedClip.id] : []);
           return;
         }
         if (query) {
@@ -988,18 +1350,25 @@ export function App() {
         e.preventDefault();
         const next = filteredClips[(currentIndex + 1) % filteredClips.length];
         setSelectedId(next.id);
+        setSelectedIds([next.id]);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         const prevIdx =
           currentIndex <= 0 ? filteredClips.length - 1 : currentIndex - 1;
-        setSelectedId(filteredClips[prevIdx].id);
+        const prev = filteredClips[prevIdx];
+        setSelectedId(prev.id);
+        setSelectedIds([prev.id]);
       } else if (
         e.key === 'Enter' &&
         document.activeElement !== searchInputRef.current &&
         selectedClip
       ) {
         e.preventDefault();
-        void handleCopyItem(selectedClip);
+        if (isMultiSelectActive) {
+          void handleCopyMultiple(multiSelectedClips);
+        } else {
+          void handleCopyItem(selectedClip);
+        }
       }
     };
 
@@ -1008,17 +1377,21 @@ export function App() {
   }, [
     filteredClips,
     selectedClip,
+    selectedId,
+    multiSelectedClips,
+    isMultiSelectActive,
     query,
-    moveClipId,
+    moveClipIds,
     isCreatingCategory,
     isDeletingCategory,
     editingTitleId,
     deleteCategoryTarget,
-    deleteClipTarget,
+    deleteClipTargets,
     backupPrompt,
     handleCopyItem,
-    handleDeleteItem,
-    requestDeleteClip,
+    handleCopyMultiple,
+    handleDeleteItems,
+    requestDeleteClips,
   ]);
 
   useEffect(() => {
@@ -1033,9 +1406,18 @@ export function App() {
         return;
       }
       if (key === 'e') {
-        if (selectedClip && !isCreatingCategory && !editingTitleId) {
-          setMoveClipId((prev) =>
-            prev === selectedClip.id ? null : selectedClip.id,
+        const targets = isMultiSelectActive
+          ? multiSelectedClips
+          : selectedClip
+            ? [selectedClip]
+            : [];
+        if (targets.length > 0 && !isCreatingCategory && !editingTitleId) {
+          const targetIds = targets.map((c) => c.id);
+          setMoveClipIds((prev) =>
+            prev.length === targetIds.length &&
+            targetIds.every((id) => prev.includes(id))
+              ? []
+              : targetIds,
           );
         }
         return;
@@ -1071,46 +1453,53 @@ export function App() {
           void window.electronAPI?.writeClipboard(pageSelection);
           return;
         }
-        if (
-          selectedClip &&
-          !isTypingInField &&
-          !isCreatingCategory &&
-          !editingTitleId
-        ) {
-          void handleCopyItem(selectedClip);
+        if (!isTypingInField && !isCreatingCategory && !editingTitleId) {
+          if (isMultiSelectActive) {
+            void handleCopyMultiple(multiSelectedClips);
+            return;
+          }
+          if (selectedClip) {
+            void handleCopyItem(selectedClip);
+          }
         }
         return;
       }
 
       if (key === 'x') {
-        if (deleteClipTarget) {
-          const target = deleteClipTarget;
-          setDeleteClipTarget(null);
-          void handleDeleteItem(target);
+        if (deleteClipTargets) {
+          const targets = deleteClipTargets;
+          setDeleteClipTargets(null);
+          void handleDeleteItems(targets);
           return;
         }
         if (isTypingInField) {
           document.execCommand('cut');
           return;
         }
-        if (
-          selectedClip &&
-          !isCreatingCategory &&
-          !editingTitleId
-        ) {
-          requestDeleteClip(selectedClip);
+        if (!isCreatingCategory && !editingTitleId) {
+          const targets = isMultiSelectActive
+            ? multiSelectedClips
+            : selectedClip
+              ? [selectedClip]
+              : [];
+          if (targets.length > 0) {
+            requestDeleteClips(targets);
+          }
         }
       }
     });
   }, [
     isElectron,
     selectedClip,
+    multiSelectedClips,
+    isMultiSelectActive,
     isCreatingCategory,
     editingTitleId,
-    deleteClipTarget,
+    deleteClipTargets,
     handleCopyItem,
-    handleDeleteItem,
-    requestDeleteClip,
+    handleCopyMultiple,
+    handleDeleteItems,
+    requestDeleteClips,
   ]);
 
 
@@ -1272,11 +1661,6 @@ export function App() {
   const handleRestoreFile = useCallback(
     async (file: File) => {
       try {
-        const maxRestoreBytes = 50 * 1024 * 1024;
-        if (file.size > maxRestoreBytes) {
-          showActionToast('Backup file exceeds 50 MB limit');
-          return;
-        }
         const raw = await file.text();
         const parsed = JSON.parse(raw) as unknown;
         const rawItems = Array.isArray(parsed)
@@ -1388,22 +1772,30 @@ export function App() {
           }
         }
 
-        let addedCount = 0;
-        let totalCount = 0;
-        setClips((prev) => {
-          const existingIds = new Set(prev.map((c) => c.id));
-          const newOnes = validItems.filter((c) => !existingIds.has(c.id));
-          addedCount = newOnes.length;
-          const merged = [...newOnes, ...prev].sort(
-            (a, b) =>
-              new Date(b.createdAt).getTime() -
-              new Date(a.createdAt).getTime(),
-          );
-          totalCount = merged.length;
-          return merged;
-        });
+        const currentClips = latestClipsRef.current;
+        const existingIds = new Set(currentClips.map((c) => c.id));
+        const newOnes = validItems.filter((c) => !existingIds.has(c.id));
+        const addedCount = newOnes.length;
+        const merged = [...newOnes, ...currentClips].sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() -
+            new Date(a.createdAt).getTime(),
+        );
+        const totalCount = merged.length;
 
-        setSelectedId((prev) => prev ?? validItems[0].id);
+        skipNextFullSaveRef.current = true;
+        setClips(merged);
+        persistClipsNow(merged);
+
+        if (addedCount > 0) {
+          setActiveCategory('all');
+          setQuery('');
+          setSelectedId(newOnes[0].id);
+          setSelectedIds([newOnes[0].id]);
+        } else {
+          setSelectedId((prev) => prev ?? validItems[0].id);
+        }
+
         showActionToast(
           addedCount > 0
             ? `Restored ${addedCount} clip${addedCount === 1 ? '' : 's'} (${totalCount} total)`
@@ -1413,15 +1805,46 @@ export function App() {
         showActionToast('Could not read backup JSON');
       }
     },
-    [showActionToast],
+    [persistClipsNow, showActionToast],
   );
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      void ingestFiles(e.dataTransfer.files);
+    const files = e.dataTransfer.files;
+    if (!files || files.length === 0) return;
+    if (files.length === 1 && files[0].name.toLowerCase().endsWith('.json')) {
+      const droppedFile = files[0];
+      void droppedFile
+        .text()
+        .then((raw) => {
+          try {
+            const parsed = JSON.parse(raw) as unknown;
+            const isBackupObject =
+              parsed &&
+              typeof parsed === 'object' &&
+              'clips' in parsed &&
+              Array.isArray((parsed as { clips: unknown }).clips);
+            const isBackupArray =
+              Array.isArray(parsed) &&
+              parsed.length > 0 &&
+              typeof parsed[0] === 'object' &&
+              parsed[0] !== null &&
+              'id' in parsed[0] &&
+              'content' in parsed[0] &&
+              'createdAt' in parsed[0];
+            if (isBackupObject || isBackupArray) {
+              return handleRestoreFile(droppedFile);
+            }
+          } catch {
+            // Not valid JSON; ingest as regular file
+          }
+          return ingestFiles(files);
+        })
+        .catch(() => ingestFiles(files));
+      return;
     }
+    void ingestFiles(files);
   };
 
 
@@ -1561,11 +1984,14 @@ export function App() {
             </div>
 
             {(() => {
+              const customIds = new Set(customCategories.map((c) => c.id));
               const matchingClips =
                 deleteCategoryTarget.id === 'all'
-                  ? clips
+                  ? clips.filter((c) => !customIds.has(c.category))
                   : clips.filter((c) => c.category === deleteCategoryTarget.id);
               const count = matchingClips.length;
+              const keptCount =
+                deleteCategoryTarget.id === 'all' ? clips.length - count : 0;
 
               return (
                 <>
@@ -1574,7 +2000,9 @@ export function App() {
                     className="text-base font-bold uppercase tracking-tight text-[#1E293B]"
                   >
                     {deleteCategoryTarget.id === 'all'
-                      ? `Delete all ${count} clip${count === 1 ? '' : 's'}?`
+                      ? keptCount > 0
+                        ? `Clear ${count} unfiled clip${count === 1 ? '' : 's'}?`
+                        : `Delete all ${count} clip${count === 1 ? '' : 's'}?`
                       : deleteCategoryTarget.isCustom
                         ? `Delete "${deleteCategoryTarget.label}"?`
                         : `Delete all "${deleteCategoryTarget.label}" clips?`}
@@ -1582,8 +2010,12 @@ export function App() {
                   <p className="mt-1.5 text-xs font-medium text-[#475569]">
                     {deleteCategoryTarget.id === 'all'
                       ? count > 0
-                        ? `All ${count} clip${count === 1 ? '' : 's'} will be permanently deleted.`
-                        : 'There are no clips to delete.'
+                        ? keptCount > 0
+                          ? `${count} clip${count === 1 ? '' : 's'} will be permanently deleted. ${keptCount} clip${keptCount === 1 ? '' : 's'} in custom folders will be kept.`
+                          : `All ${count} clip${count === 1 ? '' : 's'} will be permanently deleted.`
+                        : keptCount > 0
+                          ? `All ${keptCount} remaining clip${keptCount === 1 ? '' : 's'} are inside custom folders.`
+                          : 'There are no clips to delete.'
                       : count > 0
                         ? `${count} clip${count === 1 ? '' : 's'} inside "${deleteCategoryTarget.label}" will be permanently deleted and the clip type will be removed${deleteCategoryTarget.isCustom ? '.' : ' (restore anytime from + templates).'}`
                         : `No clips are in "${deleteCategoryTarget.label}". Removing this clip type${deleteCategoryTarget.isCustom ? '.' : ' (restore anytime from + templates).'}`}
@@ -1616,7 +2048,7 @@ export function App() {
                           );
                           setClips((prev) =>
                             target.id === 'all'
-                              ? []
+                              ? prev.filter((c) => customIds.has(c.category))
                               : prev.filter((c) => c.category !== target.id),
                           );
                           if (target.isCustom) {
@@ -1640,14 +2072,16 @@ export function App() {
                           setIsDeletingCategory(false);
                           showActionToast(
                             target.id === 'all'
-                              ? `Deleted all ${count} clip${count === 1 ? '' : 's'}`
+                              ? keptCount > 0
+                                ? `Cleared ${count} clip${count === 1 ? '' : 's'} (kept ${keptCount} in folders)`
+                                : `Deleted all ${count} clip${count === 1 ? '' : 's'}`
                               : `Deleted "${target.label}" (${count} clip${count === 1 ? '' : 's'})`,
                           );
                         }}
                         className="nb-press bg-[#F4C7C3] px-3 py-1.5 text-xs uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#efaba5]"
                       >
                         {deleteCategoryTarget.id === 'all'
-                          ? `Delete ${count} Clip${count === 1 ? '' : 's'}`
+                          ? `Clear ${count} Clip${count === 1 ? '' : 's'}`
                           : count > 0
                             ? `Delete Type & ${count} Clip${count === 1 ? '' : 's'}`
                             : 'Delete Type'}
@@ -1657,6 +2091,109 @@ export function App() {
                 </>
               );
             })()}
+          </div>
+        </div>
+      )}
+
+      {/* Software Update Modal */}
+      {updateModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="software-update-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E293B]/45 p-4"
+        >
+          <div className="w-full max-w-md border-2 border-[#2C3038] bg-[#FCFBF8] p-5 shadow-[6px_6px_0_#2C3038]">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 border-2 border-[#2C3038] bg-[#CBE4D3] px-2 py-0.5 text-[11px] font-bold uppercase text-[#1E293B]">
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Clipture Update
+              </span>
+              <button
+                type="button"
+                disabled={updateStatus === 'downloading'}
+                onClick={() => setUpdateModalOpen(false)}
+                aria-label="Close update dialog"
+                className="nb-press bg-[#EAE6DC] p-1 text-[#1E293B] shadow-[2px_2px_0_#2C3038] disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <h2
+              id="software-update-title"
+              className="text-base font-bold uppercase tracking-tight text-[#1E293B]"
+            >
+              {updateStatus === 'checking'
+                ? 'Checking for updates...'
+                : updateStatus === 'available'
+                  ? `Update Available: v${updateInfo?.version}`
+                  : updateStatus === 'downloading'
+                    ? `Downloading v${updateInfo?.version}...`
+                    : updateStatus === 'up-to-date'
+                      ? 'Clipture is up to date'
+                      : 'Update Check Failed'}
+            </h2>
+
+            <p className="mt-1 text-xs font-medium text-[#475569]">
+              Current version: v{appVersion}
+            </p>
+
+            {updateStatus === 'available' && updateInfo?.body && (
+              <div className="mt-3 max-h-36 overflow-y-auto whitespace-pre-wrap border-2 border-[#2C3038] bg-[#F5F3EE] p-2.5 text-xs font-medium text-[#1E293B]">
+                {updateInfo.body}
+              </div>
+            )}
+
+            {updateStatus === 'downloading' && (
+              <div className="mt-3 border-2 border-[#2C3038] bg-[#F5F3EE] p-3">
+                <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-[#1E293B]">
+                  <span>Installing update...</span>
+                  <span>{downloadProgress ?? 0}%</span>
+                </div>
+                <div className="h-3 w-full border-2 border-[#2C3038] bg-[#FCFBF8]">
+                  <div
+                    className="h-full bg-[#CBE4D3] transition-all duration-150"
+                    style={{ width: `${downloadProgress ?? 0}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {updateStatus === 'error' && updateError && (
+              <p className="mt-3 border-2 border-[#2C3038] bg-[#F4C7C3] px-2.5 py-2 text-xs font-bold text-[#1E293B]">
+                {updateError}
+              </p>
+            )}
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={updateStatus === 'downloading'}
+                onClick={() => setUpdateModalOpen(false)}
+                className="nb-press bg-[#FCFBF8] px-3 py-1.5 text-xs uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#EAE6DC] disabled:opacity-50"
+              >
+                Close
+              </button>
+              {updateStatus === 'available' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleInstallUpdate()}
+                  className="nb-press nb-button-primary px-3 py-1.5 text-xs uppercase"
+                >
+                  Update & Restart
+                </button>
+              ) : updateStatus !== 'downloading' ? (
+                <button
+                  type="button"
+                  disabled={updateStatus === 'checking'}
+                  onClick={() => void runUpdateCheck()}
+                  className="nb-press bg-[#F3E8B8] px-3 py-1.5 text-xs uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#CBE4D3] disabled:opacity-50"
+                >
+                  Check Again
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
       )}
@@ -1871,8 +2408,8 @@ export function App() {
         </div>
       )}
 
-      {/* Delete Selected Clip Confirmation */}
-      {deleteClipTarget && (
+      {/* Delete Selected Clip(s) Confirmation */}
+      {deleteClipTargets && deleteClipTargets.length > 0 && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1883,11 +2420,13 @@ export function App() {
             <div className="mb-3 flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 border-2 border-[#2C3038] bg-[#F4C7C3] px-2 py-0.5 text-[11px] font-bold uppercase text-[#1E293B]">
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Delete Clip
+                {deleteClipTargets.length > 1
+                  ? `Delete ${deleteClipTargets.length} Clips`
+                  : 'Delete Clip'}
               </span>
               <button
                 type="button"
-                onClick={() => setDeleteClipTarget(null)}
+                onClick={() => setDeleteClipTargets(null)}
                 aria-label="Close delete clip confirmation"
                 className="nb-press bg-[#EAE6DC] p-1 text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
               >
@@ -1899,13 +2438,33 @@ export function App() {
               id="delete-clip-title"
               className="text-base font-bold uppercase tracking-tight text-[#1E293B]"
             >
-              Delete this clip?
+              {deleteClipTargets.length > 1
+                ? `Delete ${deleteClipTargets.length} selected clips?`
+                : 'Delete this clip?'}
             </h2>
-            <p className="mt-1.5 truncate border-2 border-[#2C3038] bg-[#F5F3EE] px-2.5 py-1.5 font-mono text-xs font-medium text-[#1E293B]">
-              {deleteClipTarget.title ||
-                deleteClipTarget.media?.fileName ||
-                deleteClipTarget.maskedPreview}
-            </p>
+            {deleteClipTargets.length === 1 ? (
+              <p className="mt-1.5 truncate border-2 border-[#2C3038] bg-[#F5F3EE] px-2.5 py-1.5 font-mono text-xs font-medium text-[#1E293B]">
+                {deleteClipTargets[0].title ||
+                  deleteClipTargets[0].media?.fileName ||
+                  deleteClipTargets[0].maskedPreview}
+              </p>
+            ) : (
+              <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto border-2 border-[#2C3038] bg-[#F5F3EE] p-2">
+                {deleteClipTargets.slice(0, 6).map((c) => (
+                  <li
+                    key={c.id}
+                    className="truncate font-mono text-[11px] font-medium text-[#1E293B]"
+                  >
+                    • {c.title || c.media?.fileName || c.maskedPreview}
+                  </li>
+                ))}
+                {deleteClipTargets.length > 6 && (
+                  <li className="text-[11px] font-bold text-[#475569]">
+                    +{deleteClipTargets.length - 6} more...
+                  </li>
+                )}
+              </ul>
+            )}
 
             <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs font-bold text-[#1E293B]">
               <input
@@ -1920,7 +2479,7 @@ export function App() {
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setDeleteClipTarget(null)}
+                onClick={() => setDeleteClipTargets(null)}
                 className="nb-press bg-[#FCFBF8] px-3 py-1.5 text-xs uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#EAE6DC]"
               >
                 Cancel
@@ -1928,16 +2487,18 @@ export function App() {
               <button
                 type="button"
                 onClick={() => {
-                  const target = deleteClipTarget;
+                  const targets = deleteClipTargets;
                   if (dontRemindDelete) {
                     setSkipDeleteConfirm(true);
                   }
-                  setDeleteClipTarget(null);
-                  void handleDeleteItem(target);
+                  setDeleteClipTargets(null);
+                  void handleDeleteItems(targets);
                 }}
                 className="nb-press bg-[#F4C7C3] px-3 py-1.5 text-xs uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#efaba5]"
               >
-                Delete Clip
+                {deleteClipTargets.length > 1
+                  ? `Delete ${deleteClipTargets.length} Clips`
+                  : 'Delete Clip'}
               </button>
             </div>
           </div>
@@ -1967,7 +2528,9 @@ export function App() {
         ref={fileInputRef}
         type="file"
         multiple
-        className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+        className="sr-only"
         onChange={(e) => {
           if (e.target.files) {
             void ingestFiles(e.target.files);
@@ -1980,8 +2543,10 @@ export function App() {
       <input
         ref={backupInputRef}
         type="file"
-        accept=".json,application/json"
-        className="hidden"
+        accept=".json"
+        tabIndex={-1}
+        aria-hidden="true"
+        className="sr-only"
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (file) {
@@ -2026,7 +2591,11 @@ export function App() {
           </button>
           <button
             type="button"
-            disabled={clips.length === 0}
+            disabled={
+              clips.filter(
+                (c) => !customCategories.some((cat) => cat.id === c.category),
+              ).length === 0
+            }
             onClick={() =>
               setDeleteCategoryTarget({
                 id: 'all',
@@ -2034,7 +2603,7 @@ export function App() {
                 isCustom: false,
               })
             }
-            title="Clear all saved clips"
+            title="Clear all clips except those in custom folders"
             className="nb-press inline-flex items-center gap-1 bg-[#F4C7C3] px-2 py-0.5 text-[11px] uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#efaba5] disabled:opacity-45 disabled:shadow-none"
           >
             <Trash2 className="h-3 w-3" aria-hidden="true" />
@@ -2047,7 +2616,7 @@ export function App() {
             <Monitor className="h-3.5 w-3.5 text-[#1E293B]" aria-hidden="true" />
             {isElectron
               ? 'Desktop Auto-Capture'
-              : `Web Mode (${isWindows ? 'Win+V' : 'Cmd+V'})`}
+              : `Web Mode (${isWindows ? 'Ctrl+V' : 'Cmd+V'})`}
           </span>
 
           {isElectron ? (
@@ -2137,7 +2706,7 @@ export function App() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search clips, filenames, or tags. Paste images, files, or text with ${isWindows ? 'Win+V' : 'Cmd+V'}.`}
+            placeholder={`Search clips, filenames, or tags. Paste images, files, or text with ${isWindows ? 'Ctrl+V' : 'Cmd+V'}.`}
             aria-label="Search clips, filenames, and tags"
             className="w-full border-2 border-[#2C3038] bg-[#FCFBF8] py-2 pl-10 pr-16 text-sm font-medium text-[#1E293B] shadow-[3px_3px_0_#2C3038] placeholder:text-[#64748B]"
           />
@@ -2150,9 +2719,7 @@ export function App() {
           {(['all', ...orderedVisibleCategories] as const).map(
             (cat) => {
               const active = activeCategory === cat;
-              const isMoveMode = Boolean(
-                moveClipId && selectedClip?.id === moveClipId,
-              );
+              const isMoveMode = moveClipIds.length > 0;
               const isTargetable = isMoveMode && cat !== 'all';
               const customCat = customCategories.find((c) => c.id === cat);
               const isDeletable = isDeletingCategory;
@@ -2254,20 +2821,41 @@ export function App() {
                         });
                         return;
                       }
-                      if (isTargetable && moveClipId) {
+                      if (isTargetable) {
+                        const idList = [...moveClipIds];
+                        const idSet = new Set(idList);
+                        const movedCount = idList.length;
+                        if (isElectron && window.electronAPI?.patchClips) {
+                          skipNextFullSaveRef.current = true;
+                          void window.electronAPI.patchClips({
+                            ids: idList,
+                            category: cat,
+                          });
+                        }
                         setClips((prev) =>
                           prev.map((c) =>
-                            c.id === moveClipId ? { ...c, category: cat } : c,
+                            idSet.has(c.id) ? { ...c, category: cat } : c,
                           ),
                         );
-                        if (activeCategory !== 'all') {
-                          setActiveCategory(cat);
+                        if (activeCategory !== 'all' && activeCategory !== cat) {
+                          setSelectedIds((prev) =>
+                            prev.filter((id) => !idSet.has(id)),
+                          );
+                          if (selectedId && idSet.has(selectedId)) {
+                            setSelectedId(null);
+                          }
                         }
-                        setMoveClipId(null);
-                        showActionToast(`Moved to ${displayLabel}`);
+                        setMoveClipIds([]);
+                        showActionToast(
+                          movedCount > 1
+                            ? `Moved ${movedCount} clips to ${displayLabel}`
+                            : `Moved to ${displayLabel}`,
+                        );
                         return;
                       }
                       setActiveCategory(cat);
+                      setSelectedIds([]);
+                      setMoveClipIds([]);
                     }}
                     aria-pressed={active}
                     className={`nb-press px-2.5 py-1 text-xs uppercase transition-transform duration-150 ${
@@ -2372,7 +2960,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setMoveClipId(null);
+                  setMoveClipIds([]);
                   setIsDeletingCategory((v) => !v);
                 }}
                 aria-pressed={isDeletingCategory}
@@ -2399,9 +2987,11 @@ export function App() {
             </span>
           )}
 
-          {moveClipId && selectedClip?.id === moveClipId && (
+          {moveClipIds.length > 0 && (
             <span className="ml-1 inline-flex items-center gap-1.5 border-2 border-[#2C3038] bg-[#CBDDF0] px-2 py-0.5 text-[11px] font-bold uppercase text-[#1E293B]">
-              Pick a clip type to move
+              {moveClipIds.length > 1
+                ? `Pick a clip type to move ${moveClipIds.length} clips`
+                : 'Pick a clip type to move'}
             </span>
           )}
         </div>
@@ -2461,6 +3051,9 @@ export function App() {
             <ul className="space-y-2">
               {filteredClips.map((clip) => {
                 const isSelected = selectedClip?.id === clip.id;
+                const isMultiSelected =
+                  isMultiSelectActive &&
+                  multiSelectedClips.some((c) => c.id === clip.id);
                 const meta = getCategoryMeta(clip.category, customCategories);
                 const secret = isClipSecret(clip, customCategories);
                 const rawPreview = secret
@@ -2479,24 +3072,40 @@ export function App() {
                       tabIndex={0}
                       draggable
                       onDragStart={(e) =>
-                        handleClipDragStart(e, clip, customCategories)
+                        handleClipDragStart(
+                          e,
+                          clip,
+                          customCategories,
+                          multiSelectedClips,
+                        )
                       }
-                      onClick={() => setSelectedId(clip.id)}
+                      onClick={(e) => handleSelectClip(clip.id, e)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setSelectedId(clip.id);
+                          handleSelectClip(clip.id, e);
                         }
                       }}
                       aria-current={isSelected ? 'true' : undefined}
+                      aria-selected={isSelected || isMultiSelected}
                       className={`nb-press w-full cursor-grab select-none overflow-hidden p-3 text-left font-normal active:cursor-grabbing ${
                         isSelected
                           ? 'bg-[#F3E8B8] shadow-[4px_4px_0_#2C3038]'
-                          : 'bg-[#FCFBF8] hover:bg-[#EAE6DC]/60'
+                          : isMultiSelected
+                            ? 'bg-[#F3E8B8] shadow-[3px_3px_0_#2C3038]'
+                            : 'bg-[#FCFBF8] hover:bg-[#EAE6DC]/60'
                       }`}
                     >
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
+                          {isMultiSelectActive && (isSelected || isMultiSelected) && (
+                            <span
+                              className="inline-flex h-4 w-4 shrink-0 items-center justify-center border-2 border-[#2C3038] bg-[#1E293B] text-[#FCFBF8]"
+                              aria-hidden="true"
+                            >
+                              <Check className="h-2.5 w-2.5" />
+                            </span>
+                          )}
                           <span
                             className={`inline-flex shrink-0 items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase ${meta.badgeClass}`}
                           >
@@ -2540,6 +3149,7 @@ export function App() {
                             alt={clip.media.fileName}
                             width={56}
                             height={44}
+                            decoding="async"
                             draggable={false}
                             className="h-11 w-14 shrink-0 border-2 border-[#2C3038] object-cover"
                           />
@@ -2597,6 +3207,13 @@ export function App() {
                       onSubmit={(e) => {
                         e.preventDefault();
                         const trimmed = titleDraft.trim();
+                        if (isElectron && window.electronAPI?.patchClips) {
+                          skipNextFullSaveRef.current = true;
+                          void window.electronAPI.patchClips({
+                            ids: [selectedClip.id],
+                            title: trimmed || null,
+                          });
+                        }
                         setClips((prev) =>
                           prev.map((c) =>
                             c.id === selectedClip.id
@@ -2665,7 +3282,11 @@ export function App() {
                 <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => handleTogglePin(selectedClip.id)}
+                    onClick={() =>
+                      isMultiSelectActive
+                        ? handleTogglePinMultiple(multiSelectedClips)
+                        : handleTogglePin(selectedClip.id)
+                    }
                     aria-label={selectedClip.pinned ? 'Unpin clip' : 'Pin clip'}
                     aria-pressed={Boolean(selectedClip.pinned)}
                     title={selectedClip.pinned ? 'Unpin clip' : 'Pin clip'}
@@ -2680,7 +3301,11 @@ export function App() {
 
                   <button
                     type="button"
-                    onClick={() => void handleCopyItem(selectedClip)}
+                    onClick={() =>
+                      isMultiSelectActive
+                        ? void handleCopyMultiple(multiSelectedClips)
+                        : void handleCopyItem(selectedClip)
+                    }
                     className="nb-press inline-flex items-center gap-1.5 bg-[#CBE4D3] px-3 py-1.5 text-xs text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#F3E8B8]"
                   >
                     {copiedId === selectedClip.id ? (
@@ -2691,41 +3316,53 @@ export function App() {
                     ) : (
                       <>
                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        {selectedClip.kind === 'image'
-                          ? 'Copy Image'
-                          : selectedClip.kind === 'file'
-                            ? 'Copy File'
-                            : 'Copy'}
+                        {isMultiSelectActive
+                          ? `Copy (${multiSelectedClips.length})`
+                          : selectedClip.kind === 'image'
+                            ? 'Copy Image'
+                            : selectedClip.kind === 'file'
+                              ? 'Copy File'
+                              : 'Copy'}
                       </>
                     )}
                   </button>
 
                   <button
                     type="button"
-                    onClick={() =>
-                      setMoveClipId((prev) =>
-                        prev === selectedClip.id ? null : selectedClip.id,
-                      )
-                    }
-                    aria-pressed={moveClipId === selectedClip.id}
+                    onClick={() => {
+                      const targets = isMultiSelectActive
+                        ? multiSelectedClips.map((c) => c.id)
+                        : [selectedClip.id];
+                      setMoveClipIds((prev) =>
+                        prev.length === targets.length &&
+                        targets.every((id) => prev.includes(id))
+                          ? []
+                          : targets,
+                      );
+                    }}
+                    aria-pressed={moveClipIds.length > 0}
                     title={
-                      moveClipId === selectedClip.id
+                      moveClipIds.length > 0
                         ? 'Cancel move (Esc)'
                         : `Move clip to another clip type (${modPrefix}E)`
                     }
                     className={`nb-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase shadow-[2px_2px_0_#2C3038] ${
-                      moveClipId === selectedClip.id
+                      moveClipIds.length > 0
                         ? 'bg-[#1E293B] text-[#FCFBF8]'
                         : 'bg-[#CBDDF0] text-[#1E293B] hover:bg-[#F3E8B8]'
                     }`}
                   >
                     <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                    {moveClipId === selectedClip.id ? 'Cancel' : 'MOVE'}
+                    {moveClipIds.length > 0 ? 'Cancel' : 'MOVE'}
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => requestDeleteClip(selectedClip)}
+                    onClick={() =>
+                      requestDeleteClips(
+                        isMultiSelectActive ? multiSelectedClips : [selectedClip],
+                      )
+                    }
                     aria-label="Delete clip"
                     title={`Delete clip (${modPrefix}X)`}
                     className="nb-press bg-[#F4C7C3] p-1.5 text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
@@ -3012,8 +3649,16 @@ export function App() {
               </div>
             </>
           ) : (
-            <div className="flex h-full items-center justify-center border-2 border-dashed border-[#2C3038] bg-[#FCFBF8] text-sm font-bold uppercase text-[#1E293B]">
-              Select a clip to inspect
+            <div className="relative flex h-full items-center justify-center border-2 border-dashed border-[#2C3038] bg-[#FCFBF8] text-sm font-bold uppercase text-[#1E293B]">
+              <span>Select a clip to inspect</span>
+              {(statusMessage || actionToast) && (
+                <span
+                  role="status"
+                  className="absolute bottom-4 right-4 border-2 border-[#2C3038] bg-[#CBE4D3] px-2.5 py-1 text-xs font-bold normal-case text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
+                >
+                  {actionToast ?? statusMessage}
+                </span>
+              )}
             </div>
           )}
         </section>
@@ -3032,21 +3677,37 @@ export function App() {
           {isElectron && (
             <>
               <span>
-                {shortcutConfig.toggleShortcut
-                  .replace(/CmdOrCtrl/gi, isWindows ? 'Ctrl' : '⌘')
-                  .replace(/Super|Cmd|Command/gi, '⌘')
-                  .replace(/Alt|Option/gi, isWindows ? 'Alt' : '⌥')
-                  .replace(/Shift/gi, isWindows ? 'Shift+' : '⇧')
-                  .replace(/\+/g, isWindows ? '+' : '')}{' '}
+                {(isWindows
+                  ? shortcutConfig.toggleShortcut
+                      .replace(/CmdOrCtrl/gi, 'Ctrl')
+                      .replace(/Control|Ctrl/gi, 'Ctrl')
+                      .replace(/Super|Cmd|Command/gi, 'Win')
+                      .replace(/Alt|Option/gi, 'Alt')
+                      .replace(/Shift/gi, 'Shift')
+                  : shortcutConfig.toggleShortcut
+                      .replace(/CmdOrCtrl/gi, '⌘')
+                      .replace(/Super|Cmd|Command/gi, '⌘')
+                      .replace(/Control|Ctrl/gi, '⌃')
+                      .replace(/Alt|Option/gi, '⌥')
+                      .replace(/Shift/gi, '⇧')
+                      .replace(/\+/g, ''))}{' '}
                 Toggle Window
               </span>
               <span>
-                {shortcutConfig.drawerShortcut
-                  .replace(/CmdOrCtrl/gi, isWindows ? 'Ctrl' : '⌘')
-                  .replace(/Super|Cmd|Command/gi, '⌘')
-                  .replace(/Alt|Option/gi, isWindows ? 'Alt' : '⌥')
-                  .replace(/Shift/gi, isWindows ? 'Shift+' : '⇧')
-                  .replace(/\+/g, isWindows ? '+' : '')}{' '}
+                {(isWindows
+                  ? shortcutConfig.drawerShortcut
+                      .replace(/CmdOrCtrl/gi, 'Ctrl')
+                      .replace(/Control|Ctrl/gi, 'Ctrl')
+                      .replace(/Super|Cmd|Command/gi, 'Win')
+                      .replace(/Alt|Option/gi, 'Alt')
+                      .replace(/Shift/gi, 'Shift')
+                  : shortcutConfig.drawerShortcut
+                      .replace(/CmdOrCtrl/gi, '⌘')
+                      .replace(/Super|Cmd|Command/gi, '⌘')
+                      .replace(/Control|Ctrl/gi, '⌃')
+                      .replace(/Alt|Option/gi, '⌥')
+                      .replace(/Shift/gi, '⇧')
+                      .replace(/\+/g, ''))}{' '}
                 Quick Popup
               </span>
             </>
