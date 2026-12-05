@@ -93,6 +93,7 @@ export interface ElectronAPI {
     dataUrl?: string;
   }) => Promise<boolean>;
   writeFile: (localPath: string) => Promise<boolean>;
+  writeFiles?: (localPaths: string[]) => Promise<boolean>;
   saveMedia: (payload: {
     fileName: string;
     mimeType: string;
@@ -105,6 +106,7 @@ export interface ElectronAPI {
     dataUrl?: string;
   }>;
   deleteMedia: (localPath: string) => Promise<boolean>;
+  mediaExists?: (localPath: string) => Promise<boolean>;
   showInFinder: (localPath: string) => Promise<boolean>;
   openFile: (localPath: string) => Promise<boolean>;
   getAutoLaunch: () => Promise<boolean>;
@@ -114,18 +116,22 @@ export interface ElectronAPI {
   patchClips?: (patch: ClipPatchPayload) => Promise<void>;
   initialClipsJson?: string | null;
   hideDrawer?: () => Promise<void>;
+  setDrawerDragging?: (dragging: boolean) => Promise<void>;
   getShortcuts?: () => Promise<ShortcutConfig>;
   setShortcuts?: (config: ShortcutConfig) => Promise<ShortcutConfig>;
-  startDrag?: (payload: {
-    item:
-      | string[]
-      | {
-          data: string | Record<string, string>;
-          types: string[];
-        };
-    icon: string;
-    mode?: 'copy' | 'move';
-  }) => Promise<void>;
+  startDrag?: (
+    payload: {
+      item:
+        | string[]
+        | {
+            data: string | Record<string, string>;
+            types: string[];
+          };
+      icon: string;
+      mode?: 'copy' | 'move';
+    },
+    onEvent?: (event: { result: 'Dropped' | 'Cancelled' }) => void,
+  ) => Promise<void>;
   onClipboardChange: (callback: (text: string) => void) => () => void;
   onMediaClipboardChange: (
     callback: (media: IncomingMediaPayload) => void,

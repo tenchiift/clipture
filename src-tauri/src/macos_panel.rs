@@ -1,8 +1,8 @@
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{define_class, ClassType, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSPanel, NSPopUpMenuWindowLevel, NSWindow,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSPanel, NSWindow,
+    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use tauri::{Runtime, WebviewWindow};
 
@@ -50,9 +50,10 @@ fn apply_panel_flags(ns_win_ptr: *mut std::ffi::c_void) {
 
         window.setHidesOnDeactivate(false);
         window.setCanHide(false);
+        window.setAnimationBehavior(NSWindowAnimationBehavior::None);
         window.setCollectionBehavior(fullscreen_collection_behavior());
-        // Sit above fullscreen apps, fullscreen toolbars, and menu bars.
-        window.setLevel(NSPopUpMenuWindowLevel + 1);
+        // Sit above fullscreen apps, fullscreen toolbars, video players, and menu bars.
+        window.setLevel(1500);
     }
 }
 
@@ -92,7 +93,7 @@ pub fn is_drawer_visible<R: Runtime>(win: &WebviewWindow<R>) -> bool {
     }
     unsafe {
         let window = &*(ns_win_ptr as *const NSWindow);
-        window.isVisible() && window.isOnActiveSpace()
+        window.isVisible() && window.isOnActiveSpace() && window.isKeyWindow()
     }
 }
 
@@ -130,6 +131,7 @@ pub fn show_drawer_panel<R: Runtime>(win: &WebviewWindow<R>) {
     apply_panel_flags(ns_win_ptr);
     unsafe {
         let window = &*(ns_win_ptr as *const NSWindow);
+        window.orderOut(None);
         window.orderFrontRegardless();
         window.makeKeyWindow();
     }

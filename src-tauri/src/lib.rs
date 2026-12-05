@@ -105,6 +105,7 @@ struct AppState {
     prioritize_shortcuts: AtomicBool,
     auto_launch: AtomicBool,
     last_drawer_open_ms: AtomicU64,
+    is_drawer_dragging: AtomicBool,
 }
 
 impl Default for AppState {
@@ -119,6 +120,7 @@ impl Default for AppState {
             prioritize_shortcuts: AtomicBool::new(true),
             auto_launch: AtomicBool::new(true),
             last_drawer_open_ms: AtomicU64::new(0),
+            is_drawer_dragging: AtomicBool::new(false),
         }
     }
 }
@@ -328,9 +330,14 @@ fn save_media_buffer<R: Runtime>(
 fn guess_mime_from_ext(ext: &str) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
         "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
+        "jpg" | "jpeg" | "jpag" => "image/jpeg",
         "webp" => "image/webp",
         "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "heic" => "image/heic",
+        "ico" => "image/x-icon",
+        "tif" | "tiff" => "image/tiff",
         "svg" => "image/svg+xml",
         "pdf" => "application/pdf",
         "txt" => "text/plain",
@@ -650,16 +657,9 @@ fn toggle_drawer_window<R: Runtime>(app: &AppHandle<R>) {
                 if visible {
                     let _ = app_handle.emit_to("drawer", "drawer:close", ());
                 } else {
-                    if let Some(main_win) = app_handle.get_webview_window("main") {
-                        if main_win.is_visible().unwrap_or(false)
-                            && !main_win.is_focused().unwrap_or(false)
-                        {
-                            let _ = main_win.hide();
-                        }
-                    }
-                    macos_panel::set_activation_policy_accessory();
-                    app_handle
-                        .state::<AppState>()
+                    let state = app_handle.state::<AppState>();
+                    state.is_drawer_dragging.store(false, Ordering::SeqCst);
+                    state
                         .last_drawer_open_ms
                         .store(now_ms() as u64, Ordering::SeqCst);
                     position_popup_near_cursor(&app_handle, &win);
@@ -864,6 +864,64 @@ fn clipboard_write_file<R: Runtime>(app: AppHandle<R>, local_path: String) -> bo
 }
 
 #[tauri::command]
+fn clipboard_write_files<R: Runtime>(app: AppHandle<R>, local_paths: Vec<String>) -> bool {
+    let safe_paths: Vec<String> = local_paths
+        .iter()
+        .filter_map(|p| validate_media_path(&app, p))
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    if safe_paths.is_empty() {
+        return false;
+    }
+
+    let state = app.state::<AppState>();
+    {
+        let mut watcher = state.watcher.lock().unwrap_or_else(|e| e.into_inner());
+        watcher.suppress_until_ms = now_ms() + 2500;
+        if let Some(first) = safe_paths.first() {
+            watcher.last_file_path = first.clone();
+            watcher.last_text = Path::new(first)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_string();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let jxa = "ObjC.import('AppKit'); function run(argv) { const pb = $.NSPasteboard.generalPasteboard; pb.clearContents; const urls = $.NSMutableArray.alloc.init; for (let i = 0; i < argv.length; i++) { urls.addObject($.NSURL.fileURLWithPath(argv[i])); } pb.writeObjects(urls); }";
+        let mut cmd = Command::new("osascript");
+        cmd.args(["-l", "JavaScript", "-e", jxa]);
+        for p in &safe_paths {
+            cmd.arg(p);
+        }
+        let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
+        if ok {
+            sync_last_seen(&state);
+        }
+        return ok;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-Command", "Set-Clipboard -Path $args"]);
+        for p in &safe_paths {
+            cmd.arg(p);
+        }
+        let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
+        if ok {
+            sync_last_seen(&state);
+        }
+        return ok;
+    }
+
+    #[allow(unreachable_code)]
+    false
+}
+
+#[tauri::command]
 fn media_save<R: Runtime>(
     app: AppHandle<R>,
     file_name: String,
@@ -895,6 +953,11 @@ fn media_save<R: Runtime>(
         height,
         data_url,
     })
+}
+
+#[tauri::command]
+fn media_path_exists<R: Runtime>(app: AppHandle<R>, local_path: String) -> bool {
+    validate_media_path(&app, &local_path).is_some()
 }
 
 #[tauri::command]
@@ -1152,6 +1215,9 @@ async fn clips_patch<R: Runtime>(app: AppHandle<R>, patch: ClipPatchPayload) -> 
 
 #[tauri::command]
 fn drawer_hide<R: Runtime>(app: AppHandle<R>) {
+    app.state::<AppState>()
+        .is_drawer_dragging
+        .store(false, Ordering::SeqCst);
     #[cfg(target_os = "macos")]
     {
         let app_handle = app.clone();
@@ -1167,6 +1233,13 @@ fn drawer_hide<R: Runtime>(app: AppHandle<R>) {
     if let Some(win) = app.get_webview_window("drawer") {
         let _ = win.hide();
     }
+}
+
+#[tauri::command]
+fn drawer_set_dragging<R: Runtime>(app: AppHandle<R>, dragging: bool) {
+    app.state::<AppState>()
+        .is_drawer_dragging
+        .store(dragging, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -1515,10 +1588,11 @@ pub fn run() {
             if window.label() == "drawer" {
                 match event {
                     WindowEvent::Focused(false) => {
-                        let opened_at = app
-                            .state::<AppState>()
-                            .last_drawer_open_ms
-                            .load(Ordering::SeqCst) as u128;
+                        let state = app.state::<AppState>();
+                        if state.is_drawer_dragging.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let opened_at = state.last_drawer_open_ms.load(Ordering::SeqCst) as u128;
                         if now_ms().saturating_sub(opened_at) >= 350 {
                             let _ = app.emit_to("drawer", "drawer:close", ());
                         }
@@ -1554,7 +1628,9 @@ pub fn run() {
             clipboard_write,
             clipboard_write_image,
             clipboard_write_file,
+            clipboard_write_files,
             media_save,
+            media_path_exists,
             media_delete,
             media_show_in_finder,
             media_open_file,
@@ -1565,6 +1641,7 @@ pub fn run() {
             clips_save,
             clips_patch,
             drawer_hide,
+            drawer_set_dragging,
             app_get_shortcuts,
             app_set_shortcuts,
         ])

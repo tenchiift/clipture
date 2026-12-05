@@ -135,52 +135,11 @@
   -webkit-app-region: no-drag;
 }
 
-/* Quick Cursor Popup morph-like appear/dismiss (beui.dev FeedbackWidget curves, GPU-composited) */
-@keyframes drawerMorphIn {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.95);
-  }
-  55% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
-@keyframes drawerMorphOut {
-  0% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(0, -6px, 0) scale(0.96);
-  }
-}
-
-.drawer-morph-in {
-  animation: drawerMorphIn 300ms cubic-bezier(0.34, 1.25, 0.64, 1) both;
-  will-change: transform, opacity;
-}
-
-.drawer-morph-out {
-  animation: drawerMorphOut 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .drawer-morph-in {
-    animation: none;
-    opacity: 1;
-    transform: none;
-  }
-
-  .drawer-morph-out {
-    animation: none;
-    opacity: 0;
-    transform: none;
-  }
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

@@ -36,6 +36,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -47,6 +48,7 @@ import appIcon from './assets/icon.png';
 import { useClipboardAdapter } from './hooks/useClipboardAdapter';
 import { getMiniDragIcon, MINI_DRAG_ICON_DATA_URL } from './lib/drag-icon';
 import { classifyLocally } from './lib/local-classifier';
+import { ensureClipsLocalPaths } from './lib/media-materialize';
 import { maskNonApiSecretText, scanWithPrivacyGuard } from './lib/privacy-guard';
 import {
   CODE_TOKEN_CLASSES,
@@ -251,10 +253,15 @@ function handleClipDragStart(
     }
 
     if (clip.media?.localPath) {
-      const icon =
-        clip.kind === 'image'
-          ? getMiniDragIcon(clip.id, e.currentTarget)
-          : MINI_DRAG_ICON_DATA_URL;
+      const isImg =
+        clip.kind === 'image' ||
+        Boolean(clip.media.mimeType?.startsWith('image/')) ||
+        /\.(png|jpe?g|jpag|webp|gif|bmp|svg|avif|heic|ico|tiff?)$/i.test(
+          clip.media.fileName || clip.media.localPath,
+        );
+      const icon = isImg
+        ? getMiniDragIcon(clip.id, e.currentTarget)
+        : MINI_DRAG_ICON_DATA_URL;
       void window.electronAPI.startDrag({
         item: [clip.media.localPath],
         icon,
@@ -653,6 +660,8 @@ export function App() {
   }, [soundEnabled]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const clipListRef = useRef<HTMLUListElement>(null);
+  const scrollClipByKeyboardRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
 
@@ -1109,6 +1118,23 @@ export function App() {
         await handleCopyItem(targets[0]);
         return;
       }
+      const { paths, updatedById } = await ensureClipsLocalPaths(targets);
+      if (Object.keys(updatedById).length > 0) {
+        setClips((prev) =>
+          prev.map((c) =>
+            updatedById[c.id] && c.media
+              ? { ...c, media: { ...c.media, localPath: updatedById[c.id] } }
+              : c,
+          ),
+        );
+      }
+      if (paths.length > 0 && window.electronAPI?.writeFiles) {
+        const ok = await window.electronAPI.writeFiles(paths);
+        if (ok) {
+          showActionToast(`Copied ${paths.length} files`);
+          return;
+        }
+      }
       const text = targets
         .map((c) =>
           c.kind === 'text'
@@ -1348,11 +1374,13 @@ export function App() {
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
+        scrollClipByKeyboardRef.current = true;
         const next = filteredClips[(currentIndex + 1) % filteredClips.length];
         setSelectedId(next.id);
         setSelectedIds([next.id]);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
+        scrollClipByKeyboardRef.current = true;
         const prevIdx =
           currentIndex <= 0 ? filteredClips.length - 1 : currentIndex - 1;
         const prev = filteredClips[prevIdx];
@@ -1393,6 +1421,15 @@ export function App() {
     handleDeleteItems,
     requestDeleteClips,
   ]);
+
+  useEffect(() => {
+    if (!scrollClipByKeyboardRef.current || !selectedClip?.id) return;
+    scrollClipByKeyboardRef.current = false;
+    const el = clipListRef.current?.querySelector<HTMLElement>(
+      `[data-clip-id="${CSS.escape(selectedClip.id)}"]`,
+    );
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [selectedClip?.id]);
 
   useEffect(() => {
     if (!isElectron || !window.electronAPI?.onShortcutTrigger) return;
@@ -1501,8 +1538,6 @@ export function App() {
     handleDeleteItems,
     requestDeleteClips,
   ]);
-
-
 
   const handleRestoreBuiltinTemplate = useCallback(
     (id: BuiltinClipCategory) => {
@@ -2681,37 +2716,52 @@ export function App() {
         }}
       />
 
+      {/* macOS Window Controls Strip */}
+      {isElectron && !isWindows && (
+        <div
+          data-tauri-drag-region
+          className="titlebar-drag h-7 w-full shrink-0 border-b-2 border-[#2C3038] bg-[#EAE6DC]"
+        />
+      )}
+
       {/* Top Bar */}
-      <header className="titlebar-drag flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#2C3038] bg-[#EAE6DC] px-4 py-2.5 pl-20">
-        <div className="titlebar-no-drag flex flex-wrap items-center gap-2">
+      <header
+        data-tauri-drag-region
+        className="titlebar-drag flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#2C3038] bg-[#EAE6DC] px-3 py-2 lg:px-4 lg:py-2.5"
+      >
+        <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5 lg:gap-2">
           <img
             src={appIcon}
             alt="Clipture"
-            className="h-9 w-9 shrink-0 object-contain"
+            className="h-8 w-8 shrink-0 object-contain lg:h-9 lg:w-9"
           />
-          <h1 className="text-base font-bold uppercase tracking-tight text-[#1E293B]">
+          <h1 className="text-sm font-bold uppercase tracking-tight text-[#1E293B] lg:text-base">
             Clipture
           </h1>
-          <span className="inline-flex items-center gap-1 border-2 border-[#2C3038] bg-[#CBE4D3] px-2 py-0.5 text-[11px] font-bold uppercase text-[#1E293B]">
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            Local-Only · Privacy Guard
+          <span className="inline-flex items-center gap-1 border-2 border-[#2C3038] bg-[#CBE4D3] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#1E293B] lg:px-2 lg:text-[11px]">
+            <ShieldCheck className="h-3 w-3 lg:h-3.5 lg:w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Local-Only · Privacy Guard</span>
+            <span className="sm:hidden">Local-Only</span>
           </span>
+        </div>
+
+        <div className="titlebar-no-drag grid shrink-0 grid-cols-3 gap-1.5 lg:flex lg:flex-wrap lg:items-center lg:gap-2">
           <button
             type="button"
             onClick={handleBackupClips}
             title="Export clips (files under 5 MB) to a local JSON backup"
-            className="nb-press inline-flex items-center gap-1 bg-[#FCFBF8] px-2 py-0.5 text-[11px] uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#F3E8B8]"
+            className="nb-press inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[#FCFBF8] px-2 py-0.5 text-[10px] uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#F3E8B8] lg:text-[11px]"
           >
-            <Download className="h-3 w-3" aria-hidden="true" />
+            <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
             Backup
           </button>
           <button
             type="button"
             onClick={() => backupInputRef.current?.click()}
             title="Restore clips from a local JSON backup"
-            className="nb-press inline-flex items-center gap-1 bg-[#FCFBF8] px-2 py-0.5 text-[11px] uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#CBDDF0]"
+            className="nb-press inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[#FCFBF8] px-2 py-0.5 text-[10px] uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#CBDDF0] lg:text-[11px]"
           >
-            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
             Restore
           </button>
           <button
@@ -2729,15 +2779,13 @@ export function App() {
               })
             }
             title="Clear all clips except those in custom folders"
-            className="nb-press inline-flex items-center gap-1 bg-[#F4C7C3] px-2 py-0.5 text-[11px] uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#efaba5] disabled:opacity-45 disabled:shadow-none"
+            className="nb-press inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[#F4C7C3] px-2 py-0.5 text-[10px] uppercase text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#efaba5] disabled:opacity-45 disabled:shadow-none lg:text-[11px]"
           >
-            <Trash2 className="h-3 w-3" aria-hidden="true" />
+            <Trash2 className="h-3 w-3 shrink-0" aria-hidden="true" />
             Clear All
           </button>
-        </div>
 
-        <div className="titlebar-no-drag flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 border-2 border-[#2C3038] bg-[#FCFBF8] px-2.5 py-1 text-[11px] font-bold text-[#1E293B]">
+          <span className="hidden items-center gap-1.5 border-2 border-[#2C3038] bg-[#FCFBF8] px-2.5 py-1 text-[11px] font-bold text-[#1E293B] lg:inline-flex">
             <Monitor className="h-3.5 w-3.5 text-[#1E293B]" aria-hidden="true" />
             {isElectron
               ? 'Desktop Auto-Capture'
@@ -2749,7 +2797,7 @@ export function App() {
               type="button"
               onClick={() => void handleToggleAutoLaunch()}
               aria-pressed={autoLaunch}
-              className={`nb-press px-2.5 py-1 text-[11px] shadow-[2px_2px_0_#2C3038] ${
+              className={`nb-press hidden px-2.5 py-1 text-[11px] shadow-[2px_2px_0_#2C3038] lg:inline-flex ${
                 autoLaunch
                   ? 'bg-[#CBE4D3] text-[#1E293B]'
                   : 'bg-[#FCFBF8] text-[#1E293B]'
@@ -2762,7 +2810,7 @@ export function App() {
               type="button"
               onClick={() => setFocusAutoImport((v) => !v)}
               aria-pressed={focusAutoImport}
-              className={`nb-press px-2.5 py-1 text-[11px] shadow-[2px_2px_0_#2C3038] ${
+              className={`nb-press hidden px-2.5 py-1 text-[11px] shadow-[2px_2px_0_#2C3038] lg:inline-flex ${
                 focusAutoImport
                   ? 'bg-[#CBDDF0] text-[#1E293B]'
                   : 'bg-[#FCFBF8] text-[#1E293B]'
@@ -2785,16 +2833,16 @@ export function App() {
                 ? 'Clip sound: On (click to mute)'
                 : 'Clip sound: Off (click to enable)'
             }
-            className={`nb-press inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] uppercase shadow-[2px_2px_0_#2C3038] ${
+            className={`nb-press inline-flex items-center justify-center gap-1 whitespace-nowrap px-2 py-0.5 text-[10px] uppercase shadow-[2px_2px_0_#2C3038] lg:gap-1.5 lg:px-2.5 lg:py-1 lg:text-[11px] ${
               soundEnabled
                 ? 'bg-[#F3E8B8] text-[#1E293B]'
                 : 'bg-[#FCFBF8] text-[#475569]'
             }`}
           >
             {soundEnabled ? (
-              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <Volume2 className="h-3 w-3 shrink-0 lg:h-3.5 lg:w-3.5" aria-hidden="true" />
             ) : (
-              <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+              <VolumeX className="h-3 w-3 shrink-0 lg:h-3.5 lg:w-3.5" aria-hidden="true" />
             )}
             SOUND
           </button>
@@ -2802,18 +2850,18 @@ export function App() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="nb-press inline-flex items-center gap-1.5 bg-[#FCFBF8] px-3 py-1 text-xs text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#F3E8B8]"
+            className="nb-press inline-flex items-center justify-center gap-1 whitespace-nowrap bg-[#FCFBF8] px-2 py-0.5 text-[10px] text-[#1E293B] shadow-[2px_2px_0_#2C3038] hover:bg-[#F3E8B8] lg:gap-1.5 lg:px-3 lg:py-1 lg:text-xs"
           >
-            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <Upload className="h-3 w-3 shrink-0 lg:h-3.5 lg:w-3.5" aria-hidden="true" />
             Add File
           </button>
 
           <button
             type="button"
             onClick={() => void importFromClipboardNow()}
-            className="nb-press nb-button-primary inline-flex items-center gap-1.5 px-3 py-1 text-xs"
+            className="nb-press nb-button-primary inline-flex items-center justify-center gap-1 whitespace-nowrap px-2 py-0.5 text-[10px] lg:gap-1.5 lg:px-3 lg:py-1 lg:text-xs"
           >
-            <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
+            <ClipboardPaste className="h-3 w-3 shrink-0 lg:h-3.5 lg:w-3.5" aria-hidden="true" />
             Import Clip
           </button>
         </div>
@@ -2840,7 +2888,17 @@ export function App() {
           </kbd>
         </div>
 
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <div
+          onWheel={(e) => {
+            if (
+              window.innerWidth < 1024 &&
+              Math.abs(e.deltaY) > Math.abs(e.deltaX)
+            ) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+          className="no-scrollbar mt-2.5 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 lg:flex-wrap lg:overflow-x-visible lg:pb-0"
+        >
           {(['all', ...orderedVisibleCategories] as const).map(
             (cat) => {
               const active = activeCategory === cat;
@@ -2885,7 +2943,7 @@ export function App() {
               };
 
               return (
-                <div key={cat} className="contents">
+                <Fragment key={cat}>
                   {showGapBefore && (
                     <span
                       onDragOver={(e) => {
@@ -2983,7 +3041,7 @@ export function App() {
                       setMoveClipIds([]);
                     }}
                     aria-pressed={active}
-                    className={`nb-press px-2.5 py-1 text-xs uppercase transition-transform duration-150 ${
+                    className={`nb-press shrink-0 whitespace-nowrap px-2.5 py-1 text-xs uppercase transition-transform duration-150 ${
                       draggedCategory === cat
                         ? 'opacity-35 cursor-grabbing'
                         : isDeletable
@@ -2999,7 +3057,7 @@ export function App() {
                   >
                     {buttonText}
                   </button>
-                </div>
+                </Fragment>
               );
             },
           )}
@@ -3155,11 +3213,11 @@ export function App() {
       </div>
 
       {/* Main Split Pane */}
-      <main className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-12">
+      <main className="grid min-h-0 flex-1 grid-cols-[minmax(175px,29%)_minmax(0,1fr)] grid-rows-1 lg:grid-cols-12">
         {/* Left List */}
         <section
           aria-label="Clip history"
-          className="overflow-y-auto border-b-2 border-[#2C3038] bg-[#F5F3EE] p-3 md:col-span-5 md:border-b-0 md:border-r-2"
+          className="overflow-y-auto border-r-2 border-[#2C3038] bg-[#F5F3EE] p-2 lg:col-span-5 lg:p-3"
         >
           {filteredClips.length === 0 ? (
             <div className="flex h-full min-h-[180px] flex-col items-center justify-center border-2 border-dashed border-[#2C3038] bg-[#FCFBF8] px-6 text-center text-[#1E293B]">
@@ -3173,7 +3231,7 @@ export function App() {
               </p>
             </div>
           ) : (
-            <ul className="space-y-2">
+            <ul ref={clipListRef} className="space-y-2">
               {filteredClips.map((clip) => {
                 const isSelected = selectedClip?.id === clip.id;
                 const isMultiSelected =
@@ -3191,7 +3249,7 @@ export function App() {
                     : compactPreview;
 
                 return (
-                  <li key={clip.id} className="overflow-hidden">
+                  <li key={clip.id} data-clip-id={clip.id} className="overflow-hidden">
                     <div
                       role="button"
                       tabIndex={0}
@@ -3213,7 +3271,7 @@ export function App() {
                       }}
                       aria-current={isSelected ? 'true' : undefined}
                       aria-selected={isSelected || isMultiSelected}
-                      className={`nb-press w-full cursor-grab select-none overflow-hidden p-3 text-left font-normal active:cursor-grabbing ${
+                      className={`nb-press w-full cursor-grab select-none overflow-hidden p-2 text-left font-normal active:cursor-grabbing lg:p-3 ${
                         isSelected
                           ? 'bg-[#F3E8B8] shadow-[4px_4px_0_#2C3038]'
                           : isMultiSelected
@@ -3320,7 +3378,7 @@ export function App() {
         {/* Right Inspector */}
         <section
           aria-label="Clip inspector"
-          className="flex min-h-0 flex-col bg-[#F5F3EE] p-4 md:col-span-7"
+          className="flex min-h-0 min-w-0 flex-col bg-[#F5F3EE] p-2.5 lg:col-span-7 lg:p-4"
         >
           {selectedClip ? (
             <>
@@ -3386,7 +3444,7 @@ export function App() {
                         setTitleDraft(selectedClip.title ?? '');
                       }}
                       title="Add or edit title / remark for this clip"
-                      className={`nb-press inline-flex min-w-[110px] max-w-full flex-1 items-center gap-1.5 bg-[#FCFBF8] px-2.5 py-1 text-left text-xs shadow-[2px_2px_0_#2C3038] hover:bg-[#EAE6DC]/60 ${
+                      className={`nb-press inline-flex min-w-[80px] max-w-full flex-1 items-center gap-1.5 bg-[#FCFBF8] px-2.5 py-1 text-left text-xs shadow-[2px_2px_0_#2C3038] hover:bg-[#EAE6DC]/60 ${
                         selectedClip.title ? 'text-[#1E293B]' : 'text-[#475569]'
                       }`}
                     >
@@ -3404,7 +3462,7 @@ export function App() {
                   </span>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
@@ -3674,104 +3732,119 @@ export function App() {
               )}
 
               {/* Media File Actions & Status Toast */}
-              <div className="mt-4 flex min-h-[44px] flex-wrap items-center justify-between gap-2 border-t-2 border-[#2C3038] pt-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  {selectedClip.kind === 'text' &&
-                    getCategoryBaseType(
-                      selectedClip.category,
-                      customCategories,
-                    ) === 'code' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCodeTheme((prev) =>
-                            prev === 'dark' ? 'light' : 'dark',
-                          )
-                        }
-                        aria-pressed={codeTheme === 'dark'}
-                        title={
-                          codeTheme === 'dark'
-                            ? 'Switch code view to White mode'
-                            : 'Switch code view to Dark terminal mode'
-                        }
-                        className={`nb-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase shadow-[2px_2px_0_#2C3038] ${
-                          codeTheme === 'dark'
-                            ? 'bg-[#1E293B] text-[#FCFBF8] hover:bg-[#334155]'
-                            : 'bg-[#FCFBF8] text-[#1E293B] hover:bg-[#F3E8B8]'
-                        }`}
-                      >
-                        {codeTheme === 'dark' ? (
+              {(
+                (selectedClip.kind === 'text' &&
+                  getCategoryBaseType(
+                    selectedClip.category,
+                    customCategories,
+                  ) === 'code') ||
+                ((selectedClip.kind === 'image' ||
+                  selectedClip.kind === 'file') &&
+                  Boolean(
+                    (isElectron && selectedClip.media?.localPath) ||
+                      selectedClip.media?.dataUrl,
+                  )) ||
+                Boolean(statusMessage || actionToast)
+              ) && (
+                <div className="mt-4 flex min-h-[44px] flex-wrap items-center justify-between gap-2 border-t-2 border-[#2C3038] pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedClip.kind === 'text' &&
+                      getCategoryBaseType(
+                        selectedClip.category,
+                        customCategories,
+                      ) === 'code' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCodeTheme((prev) =>
+                              prev === 'dark' ? 'light' : 'dark',
+                            )
+                          }
+                          aria-pressed={codeTheme === 'dark'}
+                          title={
+                            codeTheme === 'dark'
+                              ? 'Switch code view to White mode'
+                              : 'Switch code view to Dark terminal mode'
+                          }
+                          className={`nb-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase shadow-[2px_2px_0_#2C3038] ${
+                            codeTheme === 'dark'
+                              ? 'bg-[#1E293B] text-[#FCFBF8] hover:bg-[#334155]'
+                              : 'bg-[#FCFBF8] text-[#1E293B] hover:bg-[#F3E8B8]'
+                          }`}
+                        >
+                          {codeTheme === 'dark' ? (
+                            <>
+                              <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+                              Dark Mode
+                            </>
+                          ) : (
+                            <>
+                              <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+                              White Mode
+                            </>
+                          )}
+                        </button>
+                      )}
+                    {(selectedClip.kind === 'image' ||
+                      selectedClip.kind === 'file') && (
+                      <>
+                        {isElectron && selectedClip.media?.localPath && (
                           <>
-                            <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-                            Dark Mode
-                          </>
-                        ) : (
-                          <>
-                            <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-                            White Mode
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void window.electronAPI?.showInFinder(
+                                  selectedClip.media!.localPath!,
+                                )
+                              }
+                              className="nb-press inline-flex items-center gap-1.5 bg-[#F3E8B8] px-3 py-1.5 text-xs text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
+                            >
+                              <FolderOpen
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              Show in Finder
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void window.electronAPI?.openFile(
+                                  selectedClip.media!.localPath!,
+                                )
+                              }
+                              className="nb-press inline-flex items-center gap-1.5 bg-[#CBDDF0] px-3 py-1.5 text-xs text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
+                            >
+                              <ExternalLink
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              Open File
+                            </button>
                           </>
                         )}
-                      </button>
+                        {selectedClip.media?.dataUrl && (
+                          <a
+                            href={selectedClip.media.dataUrl}
+                            download={selectedClip.media.fileName}
+                            className="nb-press inline-flex items-center gap-1.5 bg-[#CBE4D3] px-3 py-1.5 text-xs text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            Download Copy
+                          </a>
+                        )}
+                      </>
                     )}
-                  {(selectedClip.kind === 'image' ||
-                    selectedClip.kind === 'file') && (
-                    <>
-                      {isElectron && selectedClip.media?.localPath && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void window.electronAPI?.showInFinder(
-                                selectedClip.media!.localPath!,
-                              )
-                            }
-                            className="nb-press inline-flex items-center gap-1.5 bg-[#F3E8B8] px-3 py-1.5 text-xs text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
-                          >
-                            <FolderOpen
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            Show in Finder
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void window.electronAPI?.openFile(
-                                selectedClip.media!.localPath!,
-                              )
-                            }
-                            className="nb-press inline-flex items-center gap-1.5 bg-[#CBDDF0] px-3 py-1.5 text-xs text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
-                          >
-                            <ExternalLink
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            Open File
-                          </button>
-                        </>
-                      )}
-                      {selectedClip.media?.dataUrl && (
-                        <a
-                          href={selectedClip.media.dataUrl}
-                          download={selectedClip.media.fileName}
-                          className="nb-press inline-flex items-center gap-1.5 bg-[#CBE4D3] px-3 py-1.5 text-xs text-[#1E293B] shadow-[2px_2px_0_#2C3038]"
-                        >
-                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                          Download Copy
-                        </a>
-                      )}
-                    </>
+                  </div>
+                  {(statusMessage || actionToast) && (
+                    <span
+                      role="status"
+                      className="border-2 border-[#2C3038] bg-[#CBE4D3] px-2 py-0.5 text-xs font-bold text-[#1E293B]"
+                    >
+                      {actionToast ?? statusMessage}
+                    </span>
                   )}
                 </div>
-                {(statusMessage || actionToast) && (
-                  <span
-                    role="status"
-                    className="border-2 border-[#2C3038] bg-[#CBE4D3] px-2 py-0.5 text-xs font-bold text-[#1E293B]"
-                  >
-                    {actionToast ?? statusMessage}
-                  </span>
-                )}
-              </div>
+              )}
             </>
           ) : (
             <div className="relative flex h-full items-center justify-center border-2 border-dashed border-[#2C3038] bg-[#FCFBF8] text-sm font-bold uppercase text-[#1E293B]">
@@ -3790,8 +3863,8 @@ export function App() {
       </main>
 
       {/* Footer Keyboard Hints */}
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t-2 border-[#2C3038] bg-[#EAE6DC] px-4 py-1.5 text-[11px] font-bold text-[#475569]">
-        <div className="flex flex-wrap items-center gap-3">
+      <footer className="no-scrollbar flex flex-nowrap items-center gap-3 overflow-x-auto whitespace-nowrap border-t-2 border-[#2C3038] bg-[#EAE6DC] px-4 py-1.5 text-[11px] font-bold text-[#475569]">
+        <div className="flex flex-nowrap items-center gap-3">
           <span>↑↓ Navigate</span>
           <span>↵ / {modPrefix}C Copy</span>
           <span>{modPrefix}X Delete</span>
@@ -3838,7 +3911,6 @@ export function App() {
             </>
           )}
         </div>
-        <span>100% Local-First · On-Device Storage</span>
       </footer>
     </div>
   );

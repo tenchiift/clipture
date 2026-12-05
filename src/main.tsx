@@ -9,6 +9,12 @@ import App from './App.tsx';
 import { QuickDrawer } from './components/QuickDrawer.tsx';
 import { initDesktopBridge } from './lib/desktop-bridge';
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+}
+
 const isDrawerView =
   typeof window !== 'undefined' &&
   new URLSearchParams(window.location.search).get('view') === 'drawer';

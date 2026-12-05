@@ -66,6 +66,8 @@ export async function initDesktopBridge(): Promise<void> {
       }),
     writeFile: (localPath: string) =>
       invoke<boolean>('clipboard_write_file', { localPath }),
+    writeFiles: (localPaths: string[]) =>
+      invoke<boolean>('clipboard_write_files', { localPaths }),
     saveMedia: (payload) =>
       invoke<{
         localPath: string;
@@ -80,6 +82,8 @@ export async function initDesktopBridge(): Promise<void> {
       }),
     deleteMedia: (localPath: string) =>
       invoke<boolean>('media_delete', { localPath }),
+    mediaExists: (localPath: string) =>
+      invoke<boolean>('media_path_exists', { localPath }),
     showInFinder: (localPath: string) =>
       invoke<boolean>('media_show_in_finder', { localPath }),
     openFile: (localPath: string) =>
@@ -93,13 +97,15 @@ export async function initDesktopBridge(): Promise<void> {
     patchClips: (patch) => invoke<void>('clips_patch', { patch }),
     initialClipsJson,
     hideDrawer: () => invoke<void>('drawer_hide'),
+    setDrawerDragging: (dragging: boolean) =>
+      invoke<void>('drawer_set_dragging', { dragging }),
     getShortcuts: () => invoke<ShortcutConfig>('app_get_shortcuts'),
     setShortcuts: (config) =>
       invoke<ShortcutConfig>('app_set_shortcuts', {
         toggleShortcut: config.toggleShortcut,
         drawerShortcut: config.drawerShortcut,
       }),
-    startDrag: (payload) => tauriStartDrag(payload),
+    startDrag: (payload, onEvent) => tauriStartDrag(payload, onEvent),
     onClipboardChange: createListener<string>('clipboard:changed'),
     onMediaClipboardChange: createListener<IncomingMediaPayload>(
       'clipboard:media-changed',

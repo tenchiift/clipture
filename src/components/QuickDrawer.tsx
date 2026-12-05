@@ -20,11 +20,52 @@ import {
 import appIcon from '../assets/icon.png';
 import { getMiniDragIcon, MINI_DRAG_ICON_DATA_URL } from '../lib/drag-icon';
 import { classifyLocally } from '../lib/local-classifier';
+import { ensureClipsLocalPaths } from '../lib/media-materialize';
 import { maskNonApiSecretText, scanWithPrivacyGuard } from '../lib/privacy-guard';
 import type { BuiltinClipCategory, ClipItem } from '../types/clip';
 
 const STORAGE_KEY = 'ai-clipper:clips:v1';
 const MAX_CAPTURE_BYTES = 50 * 1024 * 1024;
+const IMAGE_EXT_RE = /\.(png|jpe?g|jpag|webp|gif|bmp|svg|avif|heic|ico|tiff?)$/i;
+
+function isImageClip(clip: ClipItem): boolean {
+  if (clip.kind === 'image') return true;
+  if (clip.media?.mimeType?.startsWith('image/')) return true;
+  const name = clip.media?.fileName || clip.media?.localPath || '';
+  return IMAGE_EXT_RE.test(name);
+}
+
+function inferImageMimeFromName(fileName: string, fallbackType: string): string {
+  if (fallbackType) return fallbackType;
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  switch (ext) {
+    case 'png':
+      return 'image/png';
+    case 'jpg':
+    case 'jpeg':
+    case 'jpag':
+      return 'image/jpeg';
+    case 'webp':
+      return 'image/webp';
+    case 'gif':
+      return 'image/gif';
+    case 'bmp':
+      return 'image/bmp';
+    case 'svg':
+      return 'image/svg+xml';
+    case 'avif':
+      return 'image/avif';
+    case 'heic':
+      return 'image/heic';
+    case 'ico':
+      return 'image/x-icon';
+    case 'tif':
+    case 'tiff':
+      return 'image/tiff';
+    default:
+      return 'application/octet-stream';
+  }
+}
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -158,18 +199,25 @@ export function QuickDrawer() {
   const [isDragging, setIsDragging] = useState(false);
   const [dropStatus, setDropStatus] = useState<string | null>(null);
   const [copiedIds, setCopiedIds] = useState<string[]>([]);
-  const [animState, setAnimState] = useState<'idle' | 'in' | 'out'>('in');
   const [drawerShortcutLabel, setDrawerShortcutLabel] = useState(
     window.electronAPI?.platform === 'win32' ? 'Ctrl+Alt+V' : '⌥⌘V',
   );
 
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const clipListRef = useRef<HTMLUListElement>(null);
+  const scrollByKeyboardRef = useRef(false);
   const folderMenuRef = useRef<HTMLDivElement>(null);
-  const closeTimerRef = useRef<number | null>(null);
   const dropStatusTimerRef = useRef<number | null>(null);
   const isClosingRef = useRef(false);
   const isInternalDragRef = useRef(false);
+  const pointerDragRef = useRef<{
+    clip: ClipItem;
+    el: HTMLElement;
+    startX: number;
+    startY: number;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   const refreshFoldersFromStorage = useCallback(() => {
     const custom = loadCustomCategories();
@@ -206,25 +254,13 @@ export function QuickDrawer() {
   const slideOutAndHide = useCallback(() => {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
-    setAnimState('out');
-    if (closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current);
-    }
-    closeTimerRef.current = window.setTimeout(() => {
-      isClosingRef.current = false;
-      setAnimState('idle');
-      void window.electronAPI?.hideDrawer?.();
-    }, 180);
+    void window.electronAPI?.hideDrawer?.();
   }, []);
 
   useEffect(() => {
     searchRef.current?.focus();
 
     const unsubOpen = window.electronAPI?.onDrawerOpen?.(() => {
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
       isClosingRef.current = false;
       setQuery('');
       setSelectedIndex(0);
@@ -234,7 +270,6 @@ export function QuickDrawer() {
       setCopiedIds([]);
       setFolderMenuOpen(false);
       refreshFoldersFromStorage();
-      setAnimState('in');
       searchRef.current?.focus();
     });
 
@@ -271,9 +306,6 @@ export function QuickDrawer() {
     });
 
     return () => {
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-      }
       if (dropStatusTimerRef.current !== null) {
         window.clearTimeout(dropStatusTimerRef.current);
       }
@@ -422,6 +454,26 @@ export function QuickDrawer() {
         await handlePickClip(targets[0]);
         return;
       }
+      const { paths, updatedById } = await ensureClipsLocalPaths(targets);
+      if (Object.keys(updatedById).length > 0) {
+        setClips((prev) =>
+          prev.map((c) =>
+            updatedById[c.id] && c.media
+              ? { ...c, media: { ...c.media, localPath: updatedById[c.id] } }
+              : c,
+          ),
+        );
+      }
+      if (paths.length > 0 && window.electronAPI?.writeFiles) {
+        const ok = await window.electronAPI.writeFiles(paths);
+        if (ok) {
+          setCopiedIds(targets.map((c) => c.id));
+          window.setTimeout(() => {
+            slideOutAndHide();
+          }, 140);
+          return;
+        }
+      }
       const joinedText = targets
         .map((c) =>
           c.kind === 'text'
@@ -500,13 +552,12 @@ export function QuickDrawer() {
 
       if (isMeta) {
         setSelectedIds((prev) => {
-          if (prev.length === 0) {
-            return [clip.id];
+          const base =
+            prev.length > 0 ? prev : activeClip ? [activeClip.id] : [];
+          if (base.includes(clip.id)) {
+            return base.filter((id) => id !== clip.id);
           }
-          if (prev.includes(clip.id)) {
-            return prev.filter((id) => id !== clip.id);
-          }
-          return [...prev, clip.id];
+          return [...base, clip.id];
         });
         setSelectedIndex(idx);
         return;
@@ -559,7 +610,7 @@ export function QuickDrawer() {
             skipped += 1;
             continue;
           }
-          const mimeType = file.type || 'application/octet-stream';
+          const mimeType = inferImageMimeFromName(file.name || '', file.type);
           const isImage = mimeType.startsWith('image/');
           const fileName =
             file.name ||
@@ -680,6 +731,142 @@ export function QuickDrawer() {
     [persistDrawerClips, showDropStatus],
   );
 
+  const startNativeDrag = useCallback(
+    (clip: ClipItem, el: HTMLElement) => {
+      if (!window.electronAPI?.isElectron || !window.electronAPI.startDrag) {
+        return;
+      }
+      isInternalDragRef.current = true;
+      const activeBatch =
+        multiSelectedClips.length > 1 &&
+        multiSelectedClips.some((c) => c.id === clip.id)
+          ? multiSelectedClips
+          : null;
+
+      const custom = customCategories.find((c) => c.id === clip.category);
+      const baseType = custom?.baseType ?? clip.category;
+      const isUrl =
+        baseType === 'url' || /^https?:\/\//i.test(clip.content.trim());
+
+      const runNativeDrag = (
+        payload: Parameters<
+          NonNullable<NonNullable<typeof window.electronAPI>['startDrag']>
+        >[0],
+      ) => {
+        void window.electronAPI?.setDrawerDragging?.(true);
+        void window.electronAPI
+          ?.startDrag?.(payload, () => {
+            isInternalDragRef.current = false;
+            void window.electronAPI?.setDrawerDragging?.(false);
+          })
+          .catch((err) => {
+            isInternalDragRef.current = false;
+            void window.electronAPI?.setDrawerDragging?.(false);
+            showDropStatus(err instanceof Error ? err.message : 'Drag failed');
+          });
+      };
+
+      if (activeBatch) {
+        const localPaths = activeBatch
+          .map((c) => c.media?.localPath)
+          .filter((p): p is string => Boolean(p));
+        if (localPaths.length > 0) {
+          const icon = isImageClip(clip)
+            ? getMiniDragIcon(clip.id, el)
+            : MINI_DRAG_ICON_DATA_URL;
+          runNativeDrag({
+            item: localPaths,
+            icon,
+            mode: 'copy',
+          });
+          return;
+        }
+        const joinedText = activeBatch
+          .map((c) =>
+            c.kind === 'text'
+              ? c.content
+              : c.media?.localPath || c.media?.fileName || c.content,
+          )
+          .join('\n\n');
+        runNativeDrag({
+          item: {
+            data: { 'public.utf8-plain-text': joinedText },
+            types: ['public.utf8-plain-text'],
+          },
+          icon: MINI_DRAG_ICON_DATA_URL,
+          mode: 'copy',
+        });
+        return;
+      }
+
+      if (clip.kind === 'text') {
+        const data: Record<string, string> = {
+          'public.utf8-plain-text': clip.content,
+        };
+        const types = ['public.utf8-plain-text'];
+        if (isUrl) {
+          data['public.url'] = clip.content.trim();
+          types.unshift('public.url');
+        }
+        runNativeDrag({
+          item: { data, types },
+          icon: MINI_DRAG_ICON_DATA_URL,
+          mode: 'copy',
+        });
+        return;
+      }
+
+      if (clip.media?.localPath) {
+        const icon = isImageClip(clip)
+          ? getMiniDragIcon(clip.id, el)
+          : MINI_DRAG_ICON_DATA_URL;
+        runNativeDrag({
+          item: [clip.media.localPath],
+          icon,
+          mode: 'copy',
+        });
+      } else {
+        void window.electronAPI?.setDrawerDragging?.(false);
+        showDropStatus('File path missing for drag');
+      }
+    },
+    [customCategories, multiSelectedClips, showDropStatus],
+  );
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const pending = pointerDragRef.current;
+      if (!pending) return;
+      if ((e.buttons & 1) === 0) {
+        pointerDragRef.current = null;
+        void window.electronAPI?.setDrawerDragging?.(false);
+        return;
+      }
+      if (Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY) >= 10) {
+        pointerDragRef.current = null;
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 300);
+        startNativeDrag(pending.clip, pending.el);
+      }
+    };
+    const clearPending = () => {
+      if (pointerDragRef.current) {
+        pointerDragRef.current = null;
+        void window.electronAPI?.setDrawerDragging?.(false);
+      }
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', clearPending);
+    window.addEventListener('pointercancel', clearPending);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', clearPending);
+      window.removeEventListener('pointercancel', clearPending);
+    };
+  }, [startNativeDrag]);
+
   const handleDragStart = useCallback(
     (e: DragEvent<HTMLElement>, clip: ClipItem) => {
       e.stopPropagation();
@@ -697,65 +884,8 @@ export function QuickDrawer() {
 
       if (window.electronAPI?.isElectron && window.electronAPI.startDrag) {
         e.preventDefault();
-        if (activeBatch) {
-          const localPaths = activeBatch
-            .map((c) => c.media?.localPath)
-            .filter((p): p is string => Boolean(p));
-          if (localPaths.length > 0 && localPaths.length === activeBatch.length) {
-            void window.electronAPI.startDrag({
-              item: localPaths,
-              icon: MINI_DRAG_ICON_DATA_URL,
-              mode: 'copy',
-            });
-            return;
-          }
-          const joinedText = activeBatch
-            .map((c) =>
-              c.kind === 'text'
-                ? c.content
-                : c.media?.localPath || c.media?.fileName || c.content,
-            )
-            .join('\n\n');
-          void window.electronAPI.startDrag({
-            item: {
-              data: { 'public.utf8-plain-text': joinedText },
-              types: ['public.utf8-plain-text'],
-            },
-            icon: MINI_DRAG_ICON_DATA_URL,
-            mode: 'copy',
-          });
-          return;
-        }
-
-        if (clip.kind === 'text') {
-          const data: Record<string, string> = {
-            'public.utf8-plain-text': clip.content,
-          };
-          const types = ['public.utf8-plain-text'];
-          if (isUrl) {
-            data['public.url'] = clip.content.trim();
-            types.unshift('public.url');
-          }
-          void window.electronAPI.startDrag({
-            item: { data, types },
-            icon: MINI_DRAG_ICON_DATA_URL,
-            mode: 'copy',
-          });
-          return;
-        }
-
-        if (clip.media?.localPath) {
-          const icon =
-            clip.kind === 'image'
-              ? getMiniDragIcon(clip.id, e.currentTarget)
-              : MINI_DRAG_ICON_DATA_URL;
-          void window.electronAPI.startDrag({
-            item: [clip.media.localPath],
-            icon,
-            mode: 'copy',
-          });
-          return;
-        }
+        startNativeDrag(clip, e.currentTarget);
+        return;
       }
 
       e.dataTransfer.effectAllowed = 'copy';
@@ -801,7 +931,7 @@ export function QuickDrawer() {
         }
       }
     },
-    [customCategories, multiSelectedClips],
+    [customCategories, multiSelectedClips, startNativeDrag],
   );
 
   useEffect(() => {
@@ -882,11 +1012,13 @@ export function QuickDrawer() {
       if (filtered.length === 0) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
+        scrollByKeyboardRef.current = true;
         const nextIdx = (selectedIndex + 1) % filtered.length;
         setSelectedIndex(nextIdx);
         setSelectedIds([filtered[nextIdx].id]);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
+        scrollByKeyboardRef.current = true;
         const prevIdx = (selectedIndex - 1 + filtered.length) % filtered.length;
         setSelectedIndex(prevIdx);
         setSelectedIds([filtered[prevIdx].id]);
@@ -917,6 +1049,15 @@ export function QuickDrawer() {
     slideOutAndHide,
   ]);
 
+  useEffect(() => {
+    if (!scrollByKeyboardRef.current) return;
+    scrollByKeyboardRef.current = false;
+    const el = clipListRef.current?.querySelector<HTMLElement>(
+      `[data-clip-idx="${selectedIndex}"]`,
+    );
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex]);
+
   return (
     <div
       className="h-screen w-screen overflow-hidden bg-transparent p-2"
@@ -943,13 +1084,7 @@ export function QuickDrawer() {
     >
       <div
         ref={panelRef}
-        className={`relative flex h-full w-full origin-top-left flex-col border-2 border-[#2C3038] bg-[#F5F3EE] text-[#1E293B] shadow-[4px_4px_0_#2C3038] ${
-          animState === 'out'
-            ? 'drawer-morph-out'
-            : animState === 'in'
-              ? 'drawer-morph-in'
-              : ''
-        }`}
+        className="relative flex h-full w-full flex-col border-2 border-[#2C3038] bg-[#F5F3EE] text-[#1E293B] shadow-[4px_4px_0_#2C3038]"
       >
         {isDragging && (
           <div className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#F5F3EE]/90 p-4">
@@ -1119,7 +1254,7 @@ export function QuickDrawer() {
               No matching clips
             </div>
           ) : (
-            <ul className="flex flex-col gap-2">
+            <ul ref={clipListRef} className="flex flex-col gap-2">
               {filtered.map((clip, idx) => {
                 const isSelected = idx === selectedIndex;
                 const isMultiSelected =
@@ -1136,16 +1271,40 @@ export function QuickDrawer() {
                   .trim();
 
                 return (
-                  <li key={clip.id} className="shrink-0">
+                  <li key={clip.id} data-clip-idx={idx} className="shrink-0">
                     <div
                       role="button"
                       tabIndex={0}
-                      draggable
+                      draggable={!window.electronAPI?.isElectron}
+                      onPointerDown={(e) => {
+                        if (
+                          e.button === 0 &&
+                          !e.metaKey &&
+                          !e.ctrlKey &&
+                          !e.shiftKey &&
+                          window.electronAPI?.isElectron &&
+                          window.electronAPI.startDrag
+                        ) {
+                          void window.electronAPI.setDrawerDragging?.(true);
+                          pointerDragRef.current = {
+                            clip,
+                            el: e.currentTarget,
+                            startX: e.clientX,
+                            startY: e.clientY,
+                          };
+                        }
+                      }}
                       onDragStart={(e) => handleDragStart(e, clip)}
                       onDragEnd={() => {
                         isInternalDragRef.current = false;
                       }}
-                      onClick={(e) => handleClipClick(clip, idx, e)}
+                      onClick={(e) => {
+                        if (suppressNextClickRef.current) {
+                          suppressNextClickRef.current = false;
+                          return;
+                        }
+                        handleClipClick(clip, idx, e);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
@@ -1211,7 +1370,7 @@ export function QuickDrawer() {
                           <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
                           <span className="truncate">•••••••••••• · Hidden Secret</span>
                         </div>
-                      ) : clip.kind === 'image' && clip.media?.dataUrl ? (
+                      ) : isImageClip(clip) && clip.media?.dataUrl ? (
                         <div className="flex min-w-0 items-center gap-2">
                           <img
                             src={clip.media.dataUrl}
